@@ -67,6 +67,7 @@ export class Access {
       }
       setMeta(this.storage, "watermark", page.latest);
       setMeta(this.storage, "restore_generation", generation);
+      this.storage.exec("DELETE FROM meta WHERE key = 'logical_restore_pending'");
       if (!keepLock && !meta(this.storage,"explicit_recovery_pending")) setMeta(this.storage, "restore_pending", 0);
     });
     for (const connection of this.connections()) {

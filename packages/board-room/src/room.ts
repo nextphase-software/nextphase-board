@@ -727,11 +727,6 @@ export class Room {
       this.closeAll(4423);
       this.uploads.invalidate(503);
       replace(this.env, envelope);
-      this.env.storage.transaction(() => {
-        this.env.storage.exec("DELETE FROM mention_pending"); this.env.storage.exec("DELETE FROM mention_targets");
-        setMeta(this.env.storage, "mention_cleanup", 0); setMeta(this.env.storage, "mention_order", 0);
-      });
-      setMeta(this.env.storage, "restore_pending", 1);
       this.initialized = false;
       this.access.locked = true;
       return { boardId: this.boardId, restoreGeneration: generation, locked: true };

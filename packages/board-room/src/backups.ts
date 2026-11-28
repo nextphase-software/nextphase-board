@@ -5,7 +5,7 @@ import { textProblem } from "nextphase-board-sync/comments.ts";
 import type { RoomEnvironment } from "./interfaces.ts";
 import { base64, bytes, RoomError, unbase64 } from "./protocol.ts";
 import { resetTimer } from "./timer.ts";
-import { meta, binaryColumns, insert, tables, type Row } from "./storage.ts";
+import { meta, binaryColumns, insert, setMeta, tables, type Row } from "./storage.ts";
 export type Envelope = {
   format: "nextphase-board-room-backup"; version: 1; boardId: string; createdAt: string;
   tables: Record<string, Row[]>;
@@ -67,5 +67,12 @@ export function replace(env: RoomEnvironment, envelope: Envelope) {
     for (const name of names) for (const row of envelope.tables[name] ?? []) insert(env.storage, name, row);
     resetTimer(env.storage);
     resetVoting(env.storage);
+    env.storage.exec("DELETE FROM mention_pending");
+    env.storage.exec("DELETE FROM mention_targets");
+    setMeta(env.storage, "mention_cleanup", 0);
+    setMeta(env.storage, "mention_order", 0);
+    // The operator route already raised the independent fence.
+    setMeta(env.storage, "logical_restore_pending", 1);
+    setMeta(env.storage, "restore_pending", 1);
   });
 }

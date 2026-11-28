@@ -417,14 +417,17 @@ check(116, "joined restore generation fences a waiting edit across a restore", a
   const backup = await driver.request(`/operator/boards/${f.a}/backup`, { method: "POST", headers }).then((reply) => reply.json());
   a.holdOut();
   const id = a.session.edit(add(a.session.board, "sticky", 0, 0)), object = a.session.board.objects[0].id;
-  assert.equal((await driver.request(`/operator/boards/${f.a}/restore`, {
+  const reply = await driver.request(`/operator/boards/${f.a}/restore`, {
     method: "POST", headers, body: JSON.stringify(backup),
-  })).status, 200);
+  });
+  assert.equal(reply.status, 200);
+  const { restoreGeneration } = await reply.json() as { restoreGeneration: number };
+  assert.equal(restoreGeneration, 1);
   await closeCode(a, 4423);
   assert.equal(a.session.requests.get(id)?.state, "waiting");
   a.out.length = 0; a.holdOut(false);
   await a.session.reconnect();
-  assert.notEqual(a.peer.messages[0].restoreGeneration, 0);
+  assert.equal(a.peer.messages[0].restoreGeneration, restoreGeneration, "joined generation must match the restore reply");
   assert.equal(a.session.requests.get(id)?.state, "dropped");
   assert.equal(a.session.requests.get(id)?.reason, "board_restored");
   assert(!a.session.board.objects.some((item) => item.id === object));

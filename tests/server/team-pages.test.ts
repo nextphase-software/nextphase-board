@@ -156,7 +156,13 @@ check(422,'comment pages validate, follow objects and publish every deleted-page
   const {pages}=await modules();assert.equal((await answer(c,await send(c,x=>pages.moveToPage(x,new Set([b.objects[1].id]),b.boardId).board))).kind,'saved');
   assert.equal(JSON.parse(String((await rows('threads')).find(r=>r.id===attached.op.threadId).anchor)).page,b.boardId);
   await answer(c,await send(c,x=>pages.renamePage(x,page,'Ideas 2')));const count=c.p.messages.length;await answer(c,await send(c,x=>pages.deletePage(x,page,b.boardId).board));
-  const changed=c.p.messages.slice(count).find(m=>m.kind==='comment_changed'&&m.threadId===a.op.threadId);assert(changed);assert.equal(changed.thread.anchor.pageName,'Ideas 2');assert.equal(changed.thread.anchor.page,page);
+  // The edit acknowledgement can arrive before the separate comment broadcast.
+  const changed = await until(() => c.p.messages.slice(count).find(
+    (m) => m.kind === 'comment_changed' && m.threadId === a.op.threadId,
+  ));
+  assert(changed);
+  assert.equal(changed.thread.anchor.pageName, 'Ideas 2');
+  assert.equal(changed.thread.anchor.page, page);
   const stored=JSON.parse(String((await rows('threads')).find(r=>r.id===attached.op.threadId).anchor));delete stored.page;delete stored.pageName;await sql([{sql:'UPDATE threads SET anchor=? WHERE id=?',bindings:[JSON.stringify(stored),attached.op.threadId]}]);
   const fresh=await join();const legacy=fresh.p.messages.find(m=>m.thread?.id===attached.op.threadId);assert.equal(legacy.thread.anchor.page,(await exported()).pages[0].id);
 });

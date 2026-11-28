@@ -35,7 +35,7 @@ export function SpotlightLayer({hosted}:{hosted:HostedBoard}){
       if (e.target instanceof Element && e.target.closest(".export-dialog")) return;
       if (e.target instanceof Element && e.target.closest('.find-bar')) return;
       if(hosted.reactions.ownsEvent(e))return;
-      if(e.isComposing||e.target instanceof Element&&e.target.closest('.team-dialog,[role=menu],[role=dialog],input,textarea,select,[contenteditable=true],.inline,.context'))return;
+      if(e.isComposing||e.target instanceof Element&&e.target.closest('dialog,[role=alertdialog],[role=menu],[role=dialog],input,textarea,select,[contenteditable=true],.inline,.context'))return;
       if(e.key==='Escape'&&s.visible){e.preventDefault();e.stopPropagation();s.escape();}
       else if(!e.metaKey&&!e.ctrlKey&&!e.altKey&&e.key.length===1)s.localAction();
     };
@@ -54,7 +54,7 @@ export function SpotlightLayer({hosted}:{hosted:HostedBoard}){
   const pending=s.mode==='pending';
   return <>
     {(s.frame||!!manual&&!s.visible)&&!hosted.voting.running&&<div className="presence-frame spotlight-frame" aria-hidden="true" style={{borderColor:colour}}/>}
-    {shown&&<div ref={banner} className="presence-follow-banner spotlight-banner" role="group" aria-label={manual&&!s.visible?"Following":"Spotlight"} style={{...geometry,'--spotlight-colour':colour} as CSSProperties}
+    {shown&&<div ref={banner} className="presence-follow-banner spotlight-banner" data-following={!!manual || s.following || undefined} role="group" aria-label={manual&&!s.visible?"Following":"Spotlight"} style={{...geometry,'--spotlight-colour':colour} as CSSProperties}
       onFocusCapture={()=>{wasFocused.current=true;}}>
       <span className="spotlight-status">{status}</span><div className="spotlight-actions">
         {manual&&!s.visible?<button onClick={leave}>Stop following</button>:s.mode==='uncertain'||pending?<>{s.following&&<button onClick={s.leave}>Stop following</button>}<button className="spotlight-dismiss" aria-label="Dismiss spotlight offer" onClick={s.dismiss}>×</button></>:s.presenting?<button disabled={pending} onClick={()=>s.command('stop')}>{p?.presenting?.hasHadFollower?'Stop':'Cancel'}</button>:<>

@@ -74,7 +74,15 @@ function HistoryQuestion({ h }: { h: BoardHistory }) {
   }
   return <HistoryModal key={kind} h={h} title={title} focus={focus}>{content}</HistoryModal>;
 }
-export function HistoryPanel({ hosted }: { hosted: HostedBoard }) {
+export function HistoryRejoinBanner({ history }: { history: BoardHistory }) {
+  const { actor, rejoining } = history;
+  return <div className="history-banner amber wide" role="status"><div className="history-summary">
+    <strong>{actor === null ? "" : actor + " restored this board · "}{rejoining ? "Rejoining…" : "Rejoined"}</strong>
+    <small>{rejoining ? "Edits and comments are paused. Previous edits will not be resent. Unposted text is kept for review." : "Board Undo/Redo cleared. Earlier unsaved edits were not applied. Your unposted comment is kept; review it before posting."}</small>
+  </div></div>;
+}
+
+export function HistoryPanel({ hosted, stackRejoin = false }: { hosted: HostedBoard; stackRejoin?: boolean }) {
   const h = hosted.history, title = useRef<HTMLHeadingElement>(null), previewTitle = useRef<HTMLElement>(null);
   const [menu, setMenu] = useState<{ version: Version; opener: HTMLElement; left: number; top: number } | null>(null);
   const menuNode = useRef<HTMLDivElement>(null);
@@ -99,7 +107,7 @@ export function HistoryPanel({ hosted }: { hosted: HostedBoard }) {
       {!previewState && h.selected && h.document && <small>{historyTime(h.selected.capturedAt)} · Board: {h.document.title}</small>}
     </div><button onClick={() => h.current()} disabled={h.locked}>Back to current version</button></div>
     : h.restored ? <div className="history-banner" role="status"><div className="history-summary"><strong>Version restored</strong><small>{h.restored} is current. The replaced board is kept as Before restore.</small></div></div>
-    : h.kept ? <div className="history-banner amber wide" role="status"><div className="history-summary"><strong>{h.actor === null ? '' : h.actor + ' restored this board · '}{h.rejoining ? 'Rejoining…' : 'Rejoined'}</strong><small>{h.rejoining ? 'Edits and comments are paused. Previous edits will not be resent. Unposted text is kept for review.' : 'Board Undo/Redo cleared. Earlier unsaved edits were not applied. Your unposted comment is kept; review it before posting.'}</small></div></div> : null}
+    : h.kept && !stackRejoin ? <HistoryRejoinBanner history={h} /> : null}
     {h.open && <section className="history-shell" aria-label="Version history" onKeyDown={e => {
       e.stopPropagation(); if(e.key === 'Escape' && !menu) {e.preventDefault();h.close();}
     }}>

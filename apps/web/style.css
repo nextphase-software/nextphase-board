@@ -889,11 +889,11 @@ small {
 }
 @media (max-width: 1099.98px) {
   .presence-follow-banner { top: 70px; }
-  main:has(.presence-follow-banner) > .team-banner { top: 132px; }
+  main:has(.presence-follow-banner[data-following]) > .team-banner { top: 132px; }
 }
 @media (max-width: 767.98px) {
   .presence-follow-banner { top: 126px; }
-  main:has(.presence-follow-banner) > .team-banner { top: 188px; }
+  main:has(.presence-follow-banner[data-following]) > .team-banner { top: 188px; }
 }
 
 /* Home (0003-W5). These rules apply only to the team controls. */
@@ -1089,11 +1089,11 @@ small {
 }
 @media (max-width: 1099.98px) {
   .team-notice-column { top: 128px; }
-  main:has(.presence-follow-banner) > .team-notice-column { top: 132px; }
+  main:has(.presence-follow-banner[data-following]) > .team-notice-column { top: 132px; }
 }
 @media (max-width: 767.98px) {
   .team-loss-notice { flex-wrap: wrap; }
-  main:has(.presence-follow-banner) > .team-notice-column { top: 188px; }
+  main:has(.presence-follow-banner[data-following]) > .team-notice-column { top: 188px; }
 }
 
 /* Hosted comments (0005-W1). Explicit button/field values override shared controls. */
@@ -1267,6 +1267,7 @@ button.w2-bell[aria-expanded=true] { color:#7051cf; background:#e9e2fb; }
 .history-banner small { color:#79737f; font-size:12px; }
 .history-banner.amber { background:#fff5da; color:#936000; }
 .history-banner.wide { right:12px; }
+.team-notice-column > .history-banner { position:static; max-width:100%; }
 .history-dialog { width:min(420px,calc(100vw - 24px)); }
 .history-dialog p { line-height:1.5; }
 .history-dialog label { display:block; margin:12px 0 6px; font-weight:600; font-size:13px; }

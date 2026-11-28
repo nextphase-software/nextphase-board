@@ -17,7 +17,7 @@ import { LifecycleDialog } from "./trash";
 import { lifecycleNavigation } from "./lifecycle";
 import { EndBoardDialog, UnavailableEnding, LeaveBoardQuestion, TeamPage, type PendingLeave } from "./pages";
 import { clearNotificationMemory } from "./notification-navigation";
-import { HistoryPanel, HistoryDenied } from "./history-panel";
+import { HistoryPanel, HistoryDenied, HistoryRejoinBanner } from "./history-panel";
 import { historyNavigation } from "./history";
 import { VotingOverlay } from "./voting-overlay";
 import { TimerControl } from "./timer-panel";
@@ -37,6 +37,7 @@ export function TeamApp() {
   const [session, setSession] = useState<AuthSession | null>(null), [ready, setReady] = useState(false);
   const [signIn, setSignIn] = useState(false), [epoch, setEpoch] = useState(0);
   const [forceGate, setForceGate] = useState(false);
+  const [authEnding, setAuthEnding] = useState<{ name: "signedOut" | "expired"; count: number } | null>(null);
   const accountId = useRef("");
   const active = useRef<HostedBoard | null>(null), ownSignOut = useRef(false);
   const names = useRef<HeldNames>(new Map());
@@ -53,6 +54,7 @@ export function TeamApp() {
   leaveHandler.current = askLeave;
   useEffect(() => {
     const change = () => {
+      setAuthEnding(null);
       const board = active.current, destination = location.hash;
       const target = parseLink(destination);
       if (board && target.kind === "board" && target.board === board.boardId) {
@@ -78,7 +80,14 @@ export function TeamApp() {
       queueMicrotask(() => {
         if (accountId.current !== (next?.user.id ?? "")) {
           names.current.clear(); clearNotificationMemory(); delete lifecycleNavigation.restoredBoard; delete lifecycleNavigation.focusWorkspace; delete lifecycleNavigation.unavailable; delete historyNavigation.open; delete historyNavigation.source; delete historyNavigation.returnBoard;
-          active.current?.signedOut(); accountId.current = next?.user.id ?? ""; restartRoute();
+          const board = active.current;
+          board?.signedOut();
+          const outcome = board?.snapshot.outcome;
+          // Keep only the ending message across the route remount that clears the board.
+          setAuthEnding(event === "SIGNED_OUT" && !ownSignOut.current && board?.snapshot.board &&
+            outcome && (outcome.name === "signedOut" || outcome.name === "expired")
+            ? { name: outcome.name, count: board.endingCount } : null);
+          accountId.current = next?.user.id ?? ""; restartRoute();
         }
         setSession(next); setReady(true);
         if (event === "SIGNED_OUT") {
@@ -96,7 +105,7 @@ export function TeamApp() {
     delete lifecycleNavigation.restoredBoard; delete lifecycleNavigation.focusWorkspace; delete lifecycleNavigation.unavailable;
     names.current.clear();
     active.current?.stop(); active.current = null;
-    setForceGate(local); setSession(null); restartRoute();
+    setAuthEnding(null); setForceGate(local); setSession(null); restartRoute();
     try { await auth.signOut(local ? { scope: "local" } : undefined); }
     finally { ownSignOut.current = false; }
   }
@@ -112,6 +121,8 @@ export function TeamApp() {
   }
   if (link.kind !== "local") {
     if (!ready) return <TeamPage outcome={null} close={closeBoard} signIn={() => {}} />;
+    if (!session && authEnding) return <EndBoardDialog outcome={{ name: authEnding.name, retry: false }}
+      count={authEnding.count} workspace="" close={closeBoard} signIn={() => { void signOut(true); }} />;
     const route = link.kind === "board" ? `#/b/${link.board}` : fragment;
     return <HostedRoute key={`${route}:${epoch}`} forceGate={forceGate} link={link} session={session} active={active} account={account}
       leave={leave} stay={() => setLeave(null)} names={names.current} close={closeBoard} signInAgain={() => { void signOut(true); }} restart={() => { setForceGate(false); restartRoute(); }} />;
@@ -175,6 +186,7 @@ function HostedRoute({ link, session, active, account, close, signInAgain, resta
     ? outcome?.name === "restoring" ? words.restoring : waiting ? words.reconnectingWaiting(waiting) : words.reconnecting
     : snapshot.role === "viewer" ? words.viewOnly(snapshot.workspace) : "";
   const notices = board.notices;
+  const stackHistoryRejoin = notices.length > 0 && board.history.kept && !board.history.previewing && !board.history.restored;
   return <><App team={{ hosted: board, templatesSection: TemplatesSection, votingLayer: VotingOverlay, account, backToFiles: session ? close : undefined, people: <People hosted={board} />, presenceLayer: PresenceLayer, reactionTool: ReactionTool, commentTool: CommentTool, commentsLayer: CommentsLayer,
     nameSent: (title) => { sentTitles.current.add(title); },
     timerControl: <TimerControl timer={board.timer} voting={board.voting} objects={snapshot.board.objects} preview={board.history.previewing} />,
@@ -186,8 +198,9 @@ function HostedRoute({ link, session, active, account, close, signInAgain, resta
         }}>{words.dismiss}</button>
       </div>)}
       {banner && <div className={"team-banner" + (!snapshot.connected ? " team-amber" : "")} role="status">{banner}</div>}
+      {stackHistoryRejoin && <HistoryRejoinBanner history={board.history} />}
     </div> : undefined }} />
-    <HistoryPanel hosted={board} />
+    <HistoryPanel hosted={board} stackRejoin={stackHistoryRejoin} />
     <LifecycleDialog controller={board.lifecycle} moved={() => board.confirmUnavailable()} />
     {toast && <div className="team-toast" role={toast === "The presenter left the spotlight" ? undefined : "status"}>{toast}</div>}
     {share && !ending && !leave && <ShareDialog hosted={board} email={session?.user.email ?? ""} personId={session?.user.id ?? ""} close={() => setShare(false)} />}

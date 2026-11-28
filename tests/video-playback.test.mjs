@@ -46,7 +46,13 @@ async function fixture(t,hosted=false){
     focus(){this.focused++;},pause(){this.pauses++;},async play(){this.plays++;},removeAttribute(){this.src="";},load(){},
     async requestFullscreen(){doc.fullscreenElement=this;doc.dispatchEvent(new Event("fullscreenchange"));}};
   doc.exitFullscreen=async()=>{doc.fullscreenElement=null;doc.dispatchEvent(new Event("fullscreenchange"));};
-  t.mock.method(URL,"createObjectURL",()=>{const url="blob:"+randomUUID();created.push(url);return url;});
+  const firstObjectUrl = Promise.withResolvers();
+  t.mock.method(URL, "createObjectURL", () => {
+    const url = "blob:" + randomUUID();
+    created.push(url);
+    firstObjectUrl.resolve(url);
+    return url;
+  });
   t.mock.method(URL,"revokeObjectURL",url=>revoked.push(url));
   const input={opening:{},boardId:randomUUID(),objects:[video],selected:new Set([video.id]),bitmaps:new Map([[poster,{width:2,height:3}]]),
     hidden:false,setMessage:text=>messages.push(text),hosted:hosted?{pictures:{downloadVideo(hash,progress,signal){
@@ -57,7 +63,7 @@ async function fixture(t,hosted=false){
   });last=player;return player;};
   const dispose=()=>{if(!disposed){m.dispose(slots);disposed=true;}};
   t.after(()=>{globalThis.document=doc;globalThis.window=win;dispose();m.tabVideos.delete(asset);globalThis.document=originalDocument;globalThis.window=originalWindow;});
-  render();return {m,input,el,calls,messages,video,blob,record,render,dispose,win,doc,created,revoked,asset,
+  render();return {m,input,el,calls,messages,video,blob,record,render,dispose,win,doc,created,revoked,asset,firstObjectUrl:firstObjectUrl.promise,
     deselect(){input.selected=new Set();return render();},select(){input.selected=new Set([video.id]);return render();},
     held:()=>m.tabVideos.has(asset)};
 }
@@ -100,9 +106,16 @@ test("X8-U23 opening, pagehide and unmount abort downloads and revoke URLs even 
   }
   const h=await fixture(t);const first=h.created[0];h.input.opening={};h.render();assert.deepEqual(h.revoked,[first]);assert.equal(h.created.length,2);
 });
-test("X8-U24 rejected autoplay stays paused, decoder failure warns once per hash",async t=>{
+test("X8-U24 rejected autoplay stays paused, decoder failure warns once per hash", { timeout: 5000 }, async t => {
   const h=await fixture(t,true);h.el.play=async()=>{h.el.plays++;throw new DOMException("blocked","NotAllowedError");};
-  h.render().play();h.calls[0].resolve({kind:"ok",blob:h.blob});await settled(h.held);h.render().onLoadedMetadata();await turn();
+  h.render().play();
+  h.calls[0].resolve({ kind: "ok", blob: h.blob });
+  // The player attaches the URL after Web Crypto verifies the downloaded bytes.
+  const url = await h.firstObjectUrl;
+  assert(h.held());
+  assert.equal(h.el.src, url);
+  h.render().onLoadedMetadata();
+  await turn();
   assert.equal(h.el.plays,1);assert.equal(h.render().state,"paused");assert.deepEqual(h.messages,[]);
   h.el.play=async()=>{throw Error("decode");};h.render().play();await turn();assert(!h.render().shown);
   h.render().onError();assert.deepEqual(h.messages,["This video can't play in this browser."]);

@@ -330,11 +330,30 @@ function sharedButtonRules(css) {
     .filter(rule => !/^button\.(?!primary\b|error\b)/.test(rule));
 }
 
+function sharedStylesBeforePages(css) {
+  const lines = css.split("\n");
+  for (const rule of [
+    ".context .link-layout { display: flex; align-items: center; gap: 4px; }",
+    ".context .link-layout button[aria-pressed=true] { background: #7051cf; border-radius: 6px; }",
+  ]) {
+    assert.equal(lines.filter(line => line === rule).length, 1, rule);
+    lines.splice(lines.indexOf(rule), 1);
+  }
+  return lines.join("\n").split("/* Pages:")[0];
+}
+
+async function assertSharedStylesBeforePages(css) {
+  const { execFileSync } = await import('node:child_process');
+  const baseline = execFileSync('git', ['show', '9dc25b3:apps/web/style.css'], { encoding: 'utf8' });
+  assert.equal(sharedStylesBeforePages(css), sharedStylesBeforePages(baseline));
+}
+
 test('0010-W2 F1 page control states outrank shared hover without changing shared button CSS', async () => {
   const {readFile}=await import('node:fs/promises'),{execFileSync}=await import('node:child_process');
   const css=await readFile(new URL('../apps/web/style.css',import.meta.url),'utf8');
   const base=execFileSync('git',['show','2a1ad32:apps/web/style.css'],{encoding:'utf8'});
   assert.deepEqual(sharedButtonRules(css),sharedButtonRules(base));
+  await assertSharedStylesBeforePages(css);
   const rules=[...css.replace(/\/\*[\s\S]*?\*\//g,'').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
     .flatMap(([,selectors,body],order)=>selectors.split(',').map(selector=>({selector:selector.trim(),body,order})));
   const rule=selector=>{const found=rules.find(r=>r.selector===selector);assert(found,`Missing state selector: ${selector}`);return found;};
@@ -434,5 +453,6 @@ test('0010-W2 F1b name buttons stay transparent and menu states beat hover witho
     assert.equal(rule(selector)?.body,rule(selector,prior)?.body,selector);
   }
   assert.deepEqual(sharedButtonRules(css),sharedButtonRules(base));
+  await assertSharedStylesBeforePages(css);
   assert.deepEqual(faults,[]);
 });

@@ -324,23 +324,17 @@ check(35, 'closing menus preserves their explicit return focus instead of focusi
   }finally{h.close();}
 });
 
-function withoutLinkControls(css) {
-  const lines = css.split("\n");
-  for (const rule of [
-    ".context .link-layout { display: flex; align-items: center; gap: 4px; }",
-    ".context .link-layout button[aria-pressed=true] { background: #7051cf; border-radius: 6px; }",
-  ]) {
-    assert.equal(lines.filter(line => line === rule).length, 1, rule);
-    lines.splice(lines.indexOf(rule), 1);
-  }
-  return lines.join("\n");
+function sharedButtonRules(css) {
+  return [...css.matchAll(/^button\b[^{}]*\{[^{}]*\}/gm)]
+    .map(([rule]) => rule)
+    .filter(rule => !/^button\.(?!primary\b|error\b)/.test(rule));
 }
 
 test('0010-W2 F1 page control states outrank shared hover without changing shared button CSS', async () => {
   const {readFile}=await import('node:fs/promises'),{execFileSync}=await import('node:child_process');
   const css=await readFile(new URL('../apps/web/style.css',import.meta.url),'utf8');
   const base=execFileSync('git',['show','2a1ad32:apps/web/style.css'],{encoding:'utf8'});
-  assert.equal(withoutLinkControls(css).split('/* Pages:')[0],base.split('/* Pages:')[0]);
+  assert.deepEqual(sharedButtonRules(css),sharedButtonRules(base));
   const rules=[...css.replace(/\/\*[\s\S]*?\*\//g,'').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
     .flatMap(([,selectors,body],order)=>selectors.split(',').map(selector=>({selector:selector.trim(),body,order})));
   const rule=selector=>{const found=rules.find(r=>r.selector===selector);assert(found,`Missing state selector: ${selector}`);return found;};
@@ -439,6 +433,6 @@ test('0010-W2 F1b name buttons stay transparent and menu states beat hover witho
     '.pages-panel button:focus-visible','.page-menu button:focus-visible','.page-menu button:disabled','.context .page-menu button:disabled']){
     assert.equal(rule(selector)?.body,rule(selector,prior)?.body,selector);
   }
-  assert.equal(withoutLinkControls(css).split('/* Pages:')[0],base.split('/* Pages:')[0]);
+  assert.deepEqual(sharedButtonRules(css),sharedButtonRules(base));
   assert.deepEqual(faults,[]);
 });

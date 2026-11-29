@@ -30,7 +30,7 @@ The packet and routing are defined in [web modules v53](0001-web-modules-v53.md)
 | Recognized Board packet invalid | `Could not paste cells: copy cells from a Board table first.` |
 | Destination disjoint | `Could not paste cells: choose a cell or a contiguous selection.` |
 | Would write a covered address | `Could not paste cells: the destination overlaps a merged cell.` |
-| Would exceed axis, cell, board, document or hosted encoded-frame limits | `Could not paste cells: the result exceeds a table or board limit.` |
+| Would exceed axis, cell, board, document, hosted encoded-frame or hosted append order-key limits | `Could not paste cells: the result exceeds a table or board limit.` |
 | A pending edit prevents immediate guarded send | `Wait for this board to finish saving before pasting cells.` |
 | Target changes before guarded admission | `Could not paste cells: the destination changed.` Use the existing changed-by-others notice for Undo/Redo. |
 | Read-only write attempt | Inherited read-only notice. |

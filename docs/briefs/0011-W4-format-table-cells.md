@@ -101,6 +101,10 @@ git diff --check
 
 The independent review checks the exact candidate and the affected cases against the pre-change baseline. Report the actual command, result and exclusions for each required check. Select the regression slices at G2: W3 range/merge, W2 whole-table clipboard/CSV, and W27 unchanged link behavior. Check desktop Chrome and Safari's native cell clipboard, with the explicit menu fallback where clipboard access is withheld. No broader matrix is preauthorized. Verify denial, state recovery, format/link release, visual fit and the absence of unrelated file changes in the review.
 
+## Amendment A1 — Guarded append order-key capacity
+
+When hosted paste or its Redo cannot append a valid order key without rewriting existing keys, refuse before sending using the existing table/board limit notice (interaction v55 TF-I3 and sync v21 TF-S5). Test in S482 with a valid 64-character terminal key and show that the board, selection, history and transport stay unchanged. This is limited to guarded suffix growth; other arrange commands retain the inherited allocator.
+
 ## Implementation record
 
 Append the milestone branch, prerequisite revision, behavior baseline, validated source/test revision, allowed commands and results, exclusions, dependency changes, and final branch tip. The independent reviewer records its own exact candidate separately.

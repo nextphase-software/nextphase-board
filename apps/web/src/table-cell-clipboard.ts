@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { canonical, tableCellCount, type BoardV19, type TableItem } from "nextphase-board-rules/document.ts";
+import { tableCellCount, type BoardV19, type TableItem } from "nextphase-board-rules/document.ts";
 import { cellMarkOf, validCellMarks } from "nextphase-board-rules/marks.ts";
 import { cellAt, cellContent, cellIndex, cellKey, insertAxis, MAX_BOARD_CELLS, MAX_COLUMNS, MAX_ROWS, mergeOf, setCell,
   validCellText, type CellAddress, type CellContent } from "nextphase-board-rules/objects/registry.ts";
 import { axisSelected, chosenIds, isRun, rangeSelection, selectionCells } from "./table-selection.ts";
 import { TABLE_LEVEL, type TableSelection } from "./table.ts";
+import { validateTableEdit } from "./table-format.ts";
 
 export const CELL_MIME = "application/x-nextphase-board-table-cells+json";
 export const CELL_PACKET_BYTES = 2_097_152;
@@ -77,7 +78,7 @@ function madeSelection(table: TableItem, addresses: CellAddress[]): TableSelecti
 }
 
 export function pasteCells(board: BoardV19, table: TableItem, selection: TableSelection, packet: CellPacket,
-    newId: () => string = () => crypto.randomUUID()):
+    { localDraft = false, newId = () => crypto.randomUUID() }: { localDraft?: boolean; newId?: () => string } = {}):
   { reason: string } | { board: BoardV19; table: TableItem; addresses: CellAddress[]; selection: TableSelection } | null {
   const cells = selectionCells(table, selection);
   if (selection.id !== table.id || selection.kind === TABLE_LEVEL || !cells.length) return { reason: CELL_SELECTION_REFUSED };
@@ -109,6 +110,6 @@ export function pasteCells(board: BoardV19, table: TableItem, selection: TableSe
   }
   if (next === table) return null;
   const candidate = { ...board, objects: board.objects.map(o => o.id === table.id ? next : o) };
-  try { canonical(candidate); } catch { return { reason: CELL_LIMIT_REFUSED }; }
+  try { validateTableEdit(candidate, localDraft); } catch { return { reason: CELL_LIMIT_REFUSED }; }
   return { board: candidate, table: next, addresses, selection: madeSelection(next, addresses) };
 }

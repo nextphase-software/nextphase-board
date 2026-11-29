@@ -690,6 +690,71 @@ test("X12-W12 border and corner or Objects-panel sizing stay saved and highlight
   assert.deepEqual(highlight.map(line => line.props.points), [[-6, 64, 0, 64], [384, 64, 768, 64], [768, 64, 774, 64]]);
 });
 
+test("X13-W2 unnamed local cell edits, formatting and paste retain the draft title and Undo", async t => {
+  const { useBoardDocument, useEditingCommands, useGeometryEdits, useTextEntry, render } = await harness(`
+    export { useBoardDocument } from "./state/use-board-document.ts";
+    export { useEditingCommands } from "./state/use-editing-commands.ts";
+    export { useGeometryEdits } from "./state/use-geometry-edits.ts";
+    export { useTextEntry } from "./state/use-text-entry.ts";
+    export { render } from "react";
+  `, { state: true });
+  const { add, empty } = await document(), { cellContent, cellStyle } = await rules();
+  const { rangeSelection } = await selectionRules();
+  const { writeBoardFile } = await import("../apps/web/src/board-file.ts");
+  const { CELL_MIME, CELL_LIMIT_REFUSED, pasteCells, readCellPacket } = await import("../apps/web/src/table-cell-clipboard.ts");
+  const board = add(empty(), "table", 0, 0, undefined, { rows: 4, columns: 4 }), table = board.objects[0];
+  const noop = () => {}, messages = [], scene = { focus: noop };
+  const doc = render([], () => useBoardDocument({ readOnly: false, setStatus: noop }));
+  t.after(() => doc.adapter.current.destroy());
+  doc.load(board);
+  const textSlots = [], text = () => render(textSlots, useTextEntry);
+  const { tableEntry } = text(), source = selectCell(table, 1, 0), destination = selectCell(table, 3, 3);
+  const commands = tableSelection => {
+    const { tableEntry } = text();
+    return render([], () => useEditingCommands({ ...doc, tableSelection, tableEntry,
+      selected: new Set([table.id]), scene: { current: scene }, commandReason: "", selectionReason: "",
+      clipboardState: {}, editingState: {}, setMessage: value => messages.push(value), select: noop, chooseTable: noop, setInline: noop }));
+  };
+  tableEntry.setDraft({ cell: source, text: "Draft", marks: [], style: {} });
+  tableEntry.setRange({ start: 0, end: 5 });
+  commands(source).tableFormat.apply({ kind: "bold" });
+  const geometry = useGeometryEdits({ ...doc, tableEntry, editor: { current: null }, growTableRows: table => table,
+    setMessage: value => messages.push(value) });
+  assert.equal(geometry.tableGeometry.commitCell(), true);
+  text().setInline(false);
+  commands(destination).tableFormat.apply({ kind: "fill", value: "violet" });
+  const beforePaste = doc.model.current, content = { text: "Draft", marks: [{ start: 0, end: 5, bold: true }] };
+  assert.deepEqual(cellContent(beforePaste.objects[0], source), content);
+  assert.equal(cellStyle(beforePaste.objects[0], destination).fill, "violet");
+
+  const clipboard = new Map();
+  const event = () => ({ target: scene, currentTarget: scene, defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; }, clipboardData: { types: [...clipboard.keys()],
+      setData: (kind, value) => clipboard.set(kind, value), getData: kind => clipboard.get(kind) } });
+  const copy = event();
+  commands(rangeSelection(table, table.id, source, address(table, 2, 1))).tableData.copyCells(copy);
+  assert(copy.defaultPrevented);
+  const packet = readCellPacket(clipboard.get(CELL_MIME));
+  assert.deepEqual(pasteCells(beforePaste, beforePaste.objects[0], destination, packet), { reason: CELL_LIMIT_REFUSED });
+  const paste = event();
+  commands(destination).tableData.cellPaste(assert.fail)(paste);
+  assert(paste.defaultPrevented);
+  const pasted = doc.model.current.objects[0];
+  assert.deepEqual([pasted.rows.length, pasted.columns.length, doc.model.current.title], [5, 5, ""]);
+  assert.deepEqual(cellContent(pasted, destination), content);
+  assert.deepEqual(cellContent(pasted, source), content);
+  await assert.rejects(writeBoardFile(doc.model.current), /Unsupported or malformed board/);
+  assert.deepEqual(messages, []);
+  commands(destination).command("Undo");
+  assert.deepEqual(doc.model.current, beforePaste);
+
+  const hosted = render([], () => useBoardDocument({ readOnly: false, setStatus: noop, hosted: { edit: assert.fail } }));
+  t.after(() => hosted.adapter.current.destroy());
+  hosted.load({ ...board, title: "Named board" });
+  assert.throws(() => hosted.commit(beforePaste, "table-edit"), /Unsupported or malformed board/);
+  assert.equal(hosted.model.current.title, "Named board");
+});
+
 test("X12-W13 App keeps nine wiring substitutions and CSS preserves the link rules after the table controls", async () => {
   const app = readFileSync(new URL("../apps/web/src/App.tsx", import.meta.url), "utf8");
   const css = readFileSync(new URL("../apps/web/style.css", import.meta.url), "utf8");

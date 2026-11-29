@@ -77,7 +77,7 @@ export function TableFormatControls({ model, visible, reason, readOnly, link }: 
   }
   function menuPanel(name: Menu, label: string, children: ReactNode) {
     return <div className={"table-format-menu" + (name === "actions" ? " table-format-actions" : "")}
-      hidden data-format-menu={name} role="menu" tabIndex={-1} aria-label={label}
+      hidden data-format-menu={name} data-cell-text-color={editing && name === "fill" ? "" : undefined} role="menu" tabIndex={-1} aria-label={label}
       onKeyDown={e => {
         e.stopPropagation();
         if (e.key === "Escape") {

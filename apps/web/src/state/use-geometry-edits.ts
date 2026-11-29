@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { add, canonical, type Board as SavedBoard, type BoardV14 as Board, type ItemV14 as Item, type TableItem, validText } from "nextphase-board-rules/document.ts";
+import { add, type Board as SavedBoard, type BoardV14 as Board, type ItemV14 as Item, type TableItem, validText } from "nextphase-board-rules/document.ts";
 import { neededHeight, savedHeight } from "../geometry";
 import { moveWithMembers, placeObject } from "../sections";
 import { isLink, isTape, isTable, cellContent, cellStyle, setCell, validCellText, resizeAxis, scaleTable, type CellAddress, objectType, rectangleType, hasText, keepsProportions, hasRectangle, creationValues, typeForTool, isMindNode, type ShapePaint } from "nextphase-board-rules/objects/registry.ts";
@@ -26,7 +26,7 @@ type Input = {
   page: string;
   shapeSession: { paint: RefObject<ShapePaint> };
   model: RefObject<Board>;
-  commit: (input: SavedBoard, recordObject?: boolean, orderIds?: readonly string[], opens?: string, movedPages?: readonly string[], tableHint?: TableOrderHint) => Board | undefined;
+  commit: (input: SavedBoard, recordObject?: boolean | "table-edit", orderIds?: readonly string[], opens?: string, movedPages?: readonly string[], tableHint?: TableOrderHint) => Board | undefined;
   beginTextSession: (item: Item | undefined) => void;
   finishTextSession: () => void;
   setDrafts: Dispatch<SetStateAction<Record<string, string>>>;
@@ -153,8 +153,7 @@ export function useGeometryEdits({
     if (content.text !== draft.text) next = growTableRows(next);
     try {
       const candidate = { ...board, objects: board.objects.map(o => o.id === table.id ? next : o) };
-      canonical(candidate);
-      return !!commit(candidate, true);
+      return !!commit(candidate, "table-edit");
     } catch (error) { setMessage(String(error)); editor.current?.focus(); return false; }
   }
   if (tableEntry) {

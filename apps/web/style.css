@@ -1707,6 +1707,8 @@ main:has(> .vote-hover) > .scene > .resize-handle { z-index:2; }
 .table-preview-link { border-bottom: 1px solid #7051cf; }
 .inline.table-editor textarea.table-styled-text { color: transparent; caret-color: #28272c; text-align: inherit; }
 .inline.table-editor textarea { text-align: inherit; }
+.inline.table-editor .table-color-selection { visibility: hidden; z-index: -1; }
+main:has(.table-format-menu[data-cell-text-color]:not([hidden]):focus-within) .inline.table-editor .table-color-selection { visibility: visible; }
 .table-menu-control { position: relative; display: flex; }
 .context .table-menu-button { gap: 4px; }
 .context button.table-menu-button[aria-haspopup][aria-expanded="true"] { background: white; color: #29272e; border-radius: 8px; }

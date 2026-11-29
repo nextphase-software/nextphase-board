@@ -107,6 +107,8 @@ export function ContentField({
   if (item && isTable(item)) {
     const draft = tableEntry.draft;
     if (!inline || !draft || draft.cell.id !== item.id) return null;
+    const range = tableEntry.range.current;
+    const highlight = links?.highlight ?? (range && range.start < range.end ? range : undefined);
     const close = () => { finishTextSession(); setInline(false); };
     const selection = (field: HTMLTextAreaElement) => ({ start: codePointOffset(field.value, field.selectionStart),
       end: codePointOffset(field.value, field.selectionEnd) });
@@ -163,8 +165,8 @@ export function ContentField({
         if (tableEntry.commit.current()) close();
         else if (tableEntry.current.current && cellInvalidNotice) requestAnimationFrame(() => editor.current?.focus());
       }} />
-    {links?.highlight && <div className="link-selection" aria-hidden="true"
-      ref={overlay => overlay && editor.current ? selectionHighlight(overlay, editor.current, links.highlight!) : undefined} />}
+    {highlight && <div className={links?.highlight ? "link-selection" : "link-selection table-color-selection"} aria-hidden="true"
+      ref={overlay => overlay && editor.current ? selectionHighlight(overlay, editor.current, highlight) : undefined} />}
     </>;
   }
   if (item && !hasText(item)) return null;

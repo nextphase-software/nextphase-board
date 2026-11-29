@@ -5,6 +5,7 @@ import { Adapter, type TableOrderHint } from "nextphase-board-sync/document-adap
 import { defaultConnectorStyle, type ConnectorStyle, defaultPaint, MAX_BOARD_CELLS, hasText, isTable, type ShapePaint } from "nextphase-board-rules/objects/registry.ts";
 import { emptyHistory, record, type History, type Step } from "../history";
 import { layoutRoots, settle } from "../mind-map";
+import { validateTableEdit } from "../table-format";
 
 import type { HostedBoard } from "../team/hosted-board";
 
@@ -70,10 +71,11 @@ export function useBoardDocument({ readOnly, setStatus, hosted, nameSent }: Inpu
   function finishNameEntry() { nameGroup.current = undefined; }
   // The commit lays out, on the document it commits, every map it changes,
   // except the map of a node whose text session is open (interaction v40).
-  function commit(input: SavedBoard, recordObject = false, orderIds?: readonly string[], opens?: string, movedPages?: readonly string[], tableHint?: TableOrderHint, arrivalOf?: string) {
+  function commit(input: SavedBoard, recordObject: boolean | "table-edit" = false, orderIds?: readonly string[], opens?: string, movedPages?: readonly string[], tableHint?: TableOrderHint, arrivalOf?: string) {
     const raw = upgrade(input);
     if (readOnly) return;
     if (tableCellCount(raw.objects) > MAX_BOARD_CELLS) throw Error("A board holds at most 5,000 table cells.");
+    if (recordObject === "table-edit") validateTableEdit(raw, !hosted);
     let next = settle(model.current, raw, textSession.current?.id);
     if (JSON.stringify(next) === JSON.stringify(model.current)) return;
     if (hosted && arrivalOf) return apply(next, undefined, movedPages, tableHint, arrivalOf) ? model.current : undefined;

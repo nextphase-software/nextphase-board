@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { TableItem } from "nextphase-board-rules/document.ts";
+import { canonical, validText, type BoardV19, type TableItem } from "nextphase-board-rules/document.ts";
 import { graphemeRange, segments, setCellMark, type CellMark } from "nextphase-board-rules/marks.ts";
 import { cellContent, cellKey, cellStyle, cellStyleValues, compareCells, setCell,
   type CellAddress, type CellContent, type CellStyleValues } from "nextphase-board-rules/objects/registry.ts";
@@ -15,6 +15,11 @@ export type TableFormatAction = { kind: "fill"; value: CellStyleValues["fill"] }
   { kind: "size"; value: Style["textSize"] } | { kind: "align"; value: CellStyleValues["align"] } |
   { kind: "color"; value: CellMark["color"] } | { kind: "bold" | "strike" };
 type Range = { start: number; end: number };
+
+export function validateTableEdit(board: BoardV19, localDraft = false) {
+  // Like the CSV preflight, give an unsavable local name a validation-only title.
+  canonical(localDraft && !validText(board.title, 120, true) ? { ...board, title: "x" } : board);
+}
 
 const common = <T>(values: T[]): T | "mixed" => values.every(value => value === values[0]) ? values[0] : "mixed";
 export function effectiveCellStyle(t: TableItem, at: CellAddress, changes?: Partial<TableDraft["style"]>) {

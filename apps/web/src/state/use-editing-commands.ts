@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useRef, useState, type ClipboardEvent, type Dispatch, type DragEvent, type RefObject, type SetStateAction } from "react";
-import type { Board as SavedBoard, BoardV14 as Board, ItemV14 as Item } from "nextphase-board-rules/document.ts";
-import { canonical, count, tableCellCount } from "nextphase-board-rules/document.ts";
+import { count, tableCellCount, type Board as SavedBoard, type BoardV14 as Board, type ItemV14 as Item } from "nextphase-board-rules/document.ts";
 import { catalog } from "../activities/catalog";
 import { activityPreview, insertActivity, readActivity, type Activity, type Preview } from "../activities";
 import { codePointOffset, formatted, toggle, type Flag } from "nextphase-board-rules/marks.ts";
@@ -50,7 +49,7 @@ type Input = {
   growHeight: number;
   growAvailable: boolean;
   model: RefObject<Board>;
-  commit: (input: SavedBoard, recordObject?: boolean, orderIds?: readonly string[], opens?: string, movedPages?: readonly string[], tableHint?: TableOrderHint) => Board | undefined;
+  commit: (input: SavedBoard, recordObject?: boolean | "table-edit", orderIds?: readonly string[], opens?: string, movedPages?: readonly string[], tableHint?: TableOrderHint) => Board | undefined;
   historyRef: RefObject<History>;
   updateHistory: (next: History) => void;
   setDrafts: Dispatch<SetStateAction<Record<string, string>>>;
@@ -310,7 +309,7 @@ export function useEditingCommands({
     if (!target || target.key !== key) { setMessage(CELL_SELECTION_REFUSED); return; }
     const reason = pasteReason();
     if (reason) { setMessage(reason); return; }
-    const result = pasteCells(model.current, target.table, target.selection, packet);
+    const result = pasteCells(model.current, target.table, target.selection, packet, { localDraft: !hosted });
     if (!result) return;
     if ("reason" in result) { setMessage(result.reason); return; }
     if (hosted) {
@@ -614,8 +613,7 @@ export function useEditingCommands({
     if (next === table) return;
     try {
       const candidate = { ...model.current, objects: model.current.objects.map(o => o === table ? next : o) };
-      canonical(candidate);
-      commit(candidate, true);
+      commit(candidate, "table-edit");
     }
     catch (error) { setMessage(String(error)); }
   }

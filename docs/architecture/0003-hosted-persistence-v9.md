@@ -73,8 +73,15 @@ Without the explicit marker, ordinary restart resumes a pending document-history
 intent and preserves the live timer end/remainder/id/version. Logical operator
 restore still resets through its explicit entry point and local replacement
 transaction; a new logical restore while a history intent is active still refuses
-restore_pending without losing that intent or resetting its timer. Supported
+restore_pending without losing that intent or resetting its timer. While the
+explicit marker is present, a logical restore first makes this section's
+reservation above every floor, then raises the fence once more and replaces the
+room. A failed checkpoint, invalid marker or failed fence write refuses it with
+the marker and content unchanged. The replacement transaction swaps the explicit
+keys for `logical_restore_pending` (exactly integer 1, absent otherwise): the
+fence is already raised, so Node does not raise it again for that pending
+restore. Completed strict access replay removes it. Supported
 time-recovery entry points stamp this same explicit marker
-before loading recovered state. Logical backups omit both marker keys from meta;
+before loading recovered state. Logical backups omit all three marker keys from meta;
 strict restore validation rejects injected explicit keys before any fence/write,
 as it rejects injected timer data. No marker can be imported through a backup.

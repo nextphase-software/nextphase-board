@@ -753,6 +753,13 @@ export class Room {
       try { await validateHistoryBackup(this.env, envelope.tables, this.boardId); } catch { throw new RoomError(400, "bad_request"); }
       if (this.history.active()) throw new RoomError(503, "restore_pending");
       this.spotlight.end("recovery");
+      // Replacement drops a pending explicit recovery, so reserve above its live
+      // floors first. Node's own fence may have been put back with the volume.
+      try { await this.timer.recover(); }
+      catch (error) {
+        this.access.locked = true;
+        throw error instanceof RoomError ? error : new RoomError(503, "room_locked");
+      }
       const generation = await this.env.raiseFence();
       this.copies?.suspend();
       this.closeAll(4423);

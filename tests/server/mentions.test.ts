@@ -12,7 +12,7 @@ const rpc=(name:string,parameters:object)=>helper('rpc',{name,parameters});
 async function req(path:string,name='owner',method='GET',body?:unknown){return driver.request(path,{method,headers:{Authorization:'Bearer '+f.people[name].token,Origin:context.origin,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});}
 async function ok(path:string,name='owner',method='GET',body?:unknown,status=200){const r=await req(path,name,method,body);assert.equal(r.status,status,await r.clone().text());return status===204?null:r.json() as Promise<any>;}
 async function until(fn:()=>any,predicate=(v:any)=>!!v,ms=10000){const end=Date.now()+ms;let value;do{value=await fn();if(predicate(value))return value;await new Promise(r=>setTimeout(r,10));}while(Date.now()<end);assert.fail('Condition timed out '+JSON.stringify(value));}
-const check=(id:number,name:string,run:()=>Promise<void>)=>test.skipIf(id===168&&runner!=='node')(`S${id} ${name}`,async()=>{try{f=await helper('removal-fixture');await run();pass++;console.log(`PASS: S${id} ${name}`);}catch(e){fail++;console.log(`FAIL: S${id} ${name}`);throw e;}});
+const check=(id:number,name:string,run:()=>Promise<void>)=>test.skipIf([168,485].includes(id)&&runner!=='node')(`S${id} ${name}`,async()=>{try{f=await helper('removal-fixture');await run();pass++;console.log(`PASS: S${id} ${name}`);}catch(e){fail++;console.log(`FAIL: S${id} ${name}`);throw e;}});
 async function roster(name='owner'){return(await ok(`/boards/${f.a}/participants`,name)).candidates;}
 async function peer(name='editor',board=f.a){const t=await ok(`/boards/${board}/join-tickets`,name,'POST',undefined,201);const p=await driver.connect(`/boards/${board}/join?ticket=${t.ticket}`);peers.push(p);const joined=await p.next('joined');await until(()=>p.messages.some(m=>m.kind==='comments_snapshot'&&m.done));return {p,joined,name,board};}
 const start=(text='Plain',mentions:any[]=[])=>({action:'start',threadId:crypto.randomUUID(),commentId:crypto.randomUUID(),anchor:{page:f.a,objectId:null,u:0,v:0,x:0,y:0},text,mentions});
@@ -288,4 +288,38 @@ check(168,'Node marked-volume recovery advances above both live checkpoints and 
   await helper('proxy',{release:'project_mentions'});assert((await held).ok);assert.deepEqual((await notices()).map((n:any)=>n.id),[notice.id]);
   measures.nodeVolumeFloor={liveDocument,liveMention,restoredRoom,restoredFence,advanced,clearedGeneration:Number(cleared.generation)};console.log('MEASURE-S168 '+JSON.stringify(measures.nodeVolumeFloor));
  }finally{await helper('proxy',{release:'clear_board_mentions'});await helper('proxy',{release:'project_mentions'});await held;await driver.control({failCheckpoint:''});}
+});
+check(485,'Node logical restore on a marked unopened volume recovers above both live checkpoints first',async()=>{
+ assert(driver.volumeCopy,'physical data-folder rewind control');
+ const c=await peer(),m=await mention();await action(c,start(m.text,m.mentions));await deliver();
+ const envelope=await(await operator('backup')).json(),value=async(key:string)=>Number((await rows('meta')).find(r=>r.key===key)?.value??0);
+ const restoredRoom=await value('restore_generation'),restoredFence=await driver.control({board:f.a,fences:true});
+ let liveDocument=0,liveMention=0;
+ await driver.volumeCopy!(f.a,async()=>{
+  for(let i=0;i<3;i++){assert.equal((await operator('restore',envelope)).status,200);await peer();}
+  liveDocument=Number((await helper('rows',{table:'boards',filters:{id:f.a}}))[0].document_generation);
+  liveMention=Number((await helper('rows',{table:'mention_delivery',filters:{board_id:f.a}}))[0].generation);
+ });
+ const live=Math.max(liveDocument,liveMention,restoredRoom,restoredFence);
+ assert(live>restoredFence+1,'the put-back fence alone must land below the live checkpoints');
+ assert.equal(await value('explicit_recovery_pending'),1);
+ // A failed checkpoint read refuses the restore and changes nothing.
+ for(const failure of ['document','mention']){
+  const before=await snapshot(),fence=await driver.control({board:f.a,fences:true});
+  await driver.control({failCheckpoint:failure});
+  assert.equal((await operator('restore',envelope)).status,503);
+  assert.equal(await snapshot(),before);assert.equal(await driver.control({board:f.a,fences:true}),fence);
+  assert.equal(await value('explicit_recovery_pending'),1);
+  assert.equal((await req(`/boards/${f.a}/join-tickets`,'editor','POST')).status,503);
+ }
+ await driver.control({failCheckpoint:''});
+ const reply=await operator('restore',envelope);assert.equal(reply.status,200);
+ const {restoreGeneration}=await reply.json() as {restoreGeneration:number};assert(restoreGeneration>live);
+ const fresh=await peer();assert.equal(fresh.joined.restoreGeneration,restoreGeneration);
+ assert.equal(await driver.control({board:f.a,fences:true}),restoreGeneration);
+ const delivery=(await helper('rows',{table:'mention_delivery',filters:{board_id:f.a}}))[0];assert.equal(Number(delivery.generation),restoreGeneration);
+ assert(!(await rows('meta')).some(r=>/^explicit_recovery_|^logical_restore_pending$/.test(String(r.key))));
+ assert.equal((await notices()).length,0);
+ const next=start(m.text,m.mentions);await action(fresh,next);await deliver();
+ assert.deepEqual((await notices()).map((n:any)=>n.comment.id),[next.commentId]);
 });

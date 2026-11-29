@@ -78,7 +78,10 @@ Logical restores use the operator API, validate the complete current envelope
 before advancing the independent fence, and suppress restored source delivery
 work. Historical mention ranges remain, without notification replay. Projection
 clear at the new generation and access replay must both succeed before unlock;
-service failure keeps the room locked. The complete UTF-8 backup envelope is
+service failure keeps the room locked. On a marked volume that has not
+finished recovery, a logical restore first reserves above the same live, room and
+fence generations; a failed read or fence write refuses the restore and the room
+stays locked. The complete UTF-8 backup envelope is
 limited to 16,777,216 bytes: a legal board can receive 413 `backup_too_large`.
 The account inbox is not part of a room backup. Real Cloudflare point-in-time
 restore and deployment checks require the hosted service and remain separate.

@@ -1,0 +1,41 @@
+BRIEF VERSION: 0003-B3 v1 (2026-11-29)
+# 0003-B3 — Recover a marked room before a logical restore
+
+Status: Implemented, awaiting independent review
+
+## Outcome
+
+On the Node runner, an operator can put an older data folder back, mark it, and run a logical
+restore before anything opens the board. The room then unlocks on a generation below the live
+one, so mention clearing, mention delivery and saved-board copies for it are ignored until the
+generation passes the live value. The fault came in with `e96078e`, which stopped Node raising
+the fence a second time for a pending logical restore. That second raise had been the only step
+that repaired this case, because the replacement deletes the explicit recovery marker.
+
+## Read first
+
+[Persistence v7](../architecture/0003-hosted-persistence-v7.md) ("Operator whole-room restore"),
+[persistence v9](../architecture/0003-hosted-persistence-v9.md) ("Explicit physical/time recovery
+marker") and [sync v5](../architecture/0003-sync-v5.md) ("Joining").
+
+## Acceptance criteria
+
+1. With an explicit recovery pending, a logical restore reserves above the independent, room,
+   live directory and live mention generations before it raises the fence and replaces the room.
+   Its reply equals the accepted generation and exceeds every floor.
+2. A failed checkpoint read, an invalid marker or reservation, or a failed fence write refuses
+   the restore. The board content and the marker stay unchanged and the room stays locked. A
+   later retry succeeds. An invalid backup is still refused before any fence or write.
+3. Without the explicit marker nothing changes: one raise per logical restore, and the reply
+   equals the accepted generation on both runners, including across restarts and access outages.
+4. The regressions for criteria 1 and 2 fail on `fbcd0fe`. Focused tests also cover the pending
+   logical-restore marker being written and removed. A Node server check covers the operator route.
+5. Sync v5, persistence v9 and the server README describe this behavior and name
+   `logical_restore_pending`.
+
+No format, API, dependency or schema change.
+
+## Validation and limits
+
+Run the new unit tests on the baseline and candidate, the unit suite, typecheck and
+`build:server`, then both server runners. Hosted deployment is outside this brief.

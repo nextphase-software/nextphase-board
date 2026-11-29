@@ -283,3 +283,25 @@ passed. Git reported a permission error during automatic packed-ref maintenance
 and successfully wrote the test commit. Builds, broader tests, browser checks,
 and hosted checks were excluded from this test-only follow-up. The commit
 containing this record is the final branch tip at handoff.
+
+### Post-G3 S429 adoption pin (2026-11-28)
+
+| Item | Revision or result |
+| --- | --- |
+| Milestone branch | `codex/0011-W4-format-table-cells` |
+| Predecessor | `7c94102d667d832a940dd8f993b016edb05568a4` |
+| Test revision | `fd5b5a35527be27a1a0d27f97e9832475cd9925a` |
+| Dependencies | No changes |
+
+Main Checks run `46212054079` reported 176 passes and one failure in Node
+shard 1. S429 expected the sole live Yjs adoption delta field to carry schema
+18. The assertion now requires 19, consistent with document v25, sync v21,
+and the adjacent live export assertion. The one-field count, legacy fixtures,
+receipt and history assertions, and restore checks are unchanged.
+
+`git diff --check` and `git diff --cached --check` passed. Both public-boundary
+hooks passed. Git reported a permission error during automatic packed-ref
+maintenance and successfully wrote the test commit. No tests or builds ran in
+this worktree for this follow-up. Verification of S429 on Node and workerd
+remains with the independent review session. The commit containing this
+record is the final branch tip at handoff.

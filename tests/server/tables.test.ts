@@ -676,13 +676,20 @@ check(482, "guarded paste admits the exact frame, preserves peer writes and repl
     assert.equal((await replay.peer.next("refused")).reason, "request_id_reused");
     assert.equal((await driver.rows(id, "edits")).length, 3);
     assert.equal(s.table.cellText(tableAt(await exported(id)), peerCell), "Later peer");
-    a.current().send(frame.padEnd(1_048_577, " "));
-    assert.equal((await a.current().next("refused")).reason, "message_too_large");
+    // The size gate refuses before reading the request ID. Keep that refusal off the author transport.
+    replay.peer.send(frame.padEnd(1_048_577, " "));
+    const oversized = await replay.peer.next("refused");
+    assert.equal(oversized.reason, "message_too_large");
+    assert.equal(oversized.requestId, undefined);
+    assert.equal((await driver.rows(id, "edits")).length, 3);
     a.session.interrupt();
+    assert.equal(a.session.requests.get(parsed.requestId)?.state, "waiting");
     await a.session.reconnect();
-    assert.equal(await a.frame(), frame);
-    a.current().send(frame);
+    const resent = await a.frame();
+    assert.equal(resent, frame);
+    a.current().send(resent);
     assert.equal(await pending, "");
+    assert.equal(a.session.requests.get(parsed.requestId)?.state, "saved");
     assert.equal(a.session.history.past.length, 1);
     assert.equal(s.table.cellText(tableAt(a.session.board), peerCell), "Later peer");
     assert.equal(await a.session.pasteCells(plan), "paste_no_change");

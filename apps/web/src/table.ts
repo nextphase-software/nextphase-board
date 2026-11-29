@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { TableItem } from "nextphase-board-rules/document.ts";
 import { cellAt, cellIndex, cellText, COLUMN_WIDTH, ROW_HEIGHT, MAX_COLUMNS, MAX_ROWS, MAX_TABLE_SIZE,
-  sizeTable, neighbourCell, nextCell, mergeOf, rangeBounds, cellKey, type CellAddress, type TableAxis, type TableBounds, type TableKeys } from "nextphase-board-rules/objects/registry.ts";
+  sizeTable, neighbourCell, nextCell, mergeOf, rangeBounds, cellKey, type CellAddress, type CellContent, type CellStyleValues, type TableAxis, type TableBounds, type TableKeys } from "nextphase-board-rules/objects/registry.ts";
 import { textUnits } from "nextphase-board-rules/styles.ts";
 import type { Rectangle, Corner } from "./resize.ts";
 import type { Point } from "./selection.ts";
 import { axisSelected, chosenIds, isRun, keepSelection, moveFocus, selectedText, selectionAnchor, selectionCells } from "./table-selection.ts";
+import { effectiveCellStyle, layoutCellText, type MeasureCellRun } from "./table-format.ts";
 
 export const TABLE_LEVEL = "table";
 export type TableSelection = ({ kind: "table"; id: string } |
@@ -16,7 +17,8 @@ export type TableSelection = ({ kind: "table"; id: string } |
   { kind: "rows"; id: string; rows: string[]; start: string } |
   { kind: "columns"; id: string; columns: string[]; start: string });
 export type CellSelection = Extract<TableSelection, { kind: "cell" }>;
-export type TableLayout = { box: Rectangle; rows: number[]; minimums: number[]; unmerged: number[] };
+export type TableLayout = { box: Rectangle; rows: number[]; minimums: number[]; unmerged: number[];
+  styled?: Map<string, ReturnType<typeof layoutCellText>> };
 export type TableBorder = { axis: TableAxis; index: number; id: string; edge: number };
 export type TableGhost = { x: number; y: number; width: number; height: number; columns: number; rows: number };
 export type TableAction = { axis: TableAxis; at: "before" | "after" | "end" | "delete" } |
@@ -26,19 +28,31 @@ export type TableAction = { axis: TableAxis; at: "before" | "after" | "end" | "d
 export const TABLE_LIMIT_WORDS = "A cell holds up to 1,000 characters.";
 export const TABLE_INSET = 20;
 export const cellLineHeight = (size: number) => Math.round(size * 1.35);
-export type MeasureCell = (text: string, width: number, size: number) => number;
+export type MeasureCell = ((text: string, width: number, size: number) => number) & { run?: MeasureCellRun };
 
-export function layoutTable(t: TableItem, measure: MeasureCell, draft?: { cell: CellAddress; text: string }): TableLayout {
+export function layoutTable(t: TableItem, measure: MeasureCell, draft?: TableDraft): TableLayout {
   const size = textUnits(t.textSize), line = cellLineHeight(size);
   const widths = new Map(t.columns.map(c => [c.id, c.width]));
   const heights = new Map(t.rows.map(r => [r.id, line]));
-  const cells = draft ? [...t.cells.filter(c => c.row !== draft.cell.row || c.column !== draft.cell.column),
-    { ...draft.cell, text: draft.text }] : t.cells;
-  for (const cell of cells) {
+  const contents = new Map(t.cells.map(cell => [cellKey(cell), cell]));
+  if (draft) contents.set(cellKey(draft.cell), { row: draft.cell.row, column: draft.cell.column, text: draft.text, marks: draft.marks });
+  const addresses = new Map([...t.cells, ...t.cellStyles, ...(draft ? [draft.cell] : [])].map(at => [cellKey(at), at]));
+  const styled = new Map<string, ReturnType<typeof layoutCellText>>();
+  const required = (cell: CellAddress, width: number) => {
+    const key = cellKey(cell), value = contents.get(key) ?? { text: "", marks: [] };
+    const style = effectiveCellStyle(t, cell, draft && key === cellKey(draft.cell) ? draft.style : undefined);
+    const font = textUnits(style.size), inner = width - 2 * TABLE_INSET;
+    if (measure.run && (value.marks.length || style.size !== t.textSize || style.align !== "left")) {
+      const runs = layoutCellText(value, style, inner, measure.run);
+      styled.set(key, runs);
+      return cellLineHeight(font) * Math.max(1, runs.lines.length);
+    }
+    return cellLineHeight(font) * Math.max(1, measure(value.text, inner, font));
+  };
+  for (const cell of addresses.values()) {
     if (mergeOf(t, cell)) continue;
     const width = widths.get(cell.column), height = heights.get(cell.row);
-    if (width !== undefined && height !== undefined) heights.set(cell.row, Math.max(height,
-      line * Math.max(1, measure(cell.text, width - 2 * TABLE_INSET, size))));
+    if (width !== undefined && height !== undefined) heights.set(cell.row, Math.max(height, required(cell, width)));
   }
   const minimums = t.rows.map(r => heights.get(r.id)! + 2 * TABLE_INSET);
   const unmerged = t.rows.map((r, i) => Math.max(r.height, minimums[i]));
@@ -49,11 +63,11 @@ export function layoutTable(t: TableItem, measure: MeasureCell, draft?: { cell: 
     const end = row + merge.rows;
     const span = prefix(rows, end) - prefix(rows, row);
     const width = t.columns.slice(column, column + merge.columns).reduce((sum, c) => sum + c.width, 0);
-    const text = cells.find(cell => cellKey(cell) === cellKey(merge))?.text ?? "";
-    const needed = line * Math.max(1, measure(text, width - 2 * TABLE_INSET, size)) + 2 * TABLE_INSET;
+    const needed = required(merge, width) + 2 * TABLE_INSET;
     rows[end - 1] += Math.max(0, needed - span);
   }
-  return { rows, minimums, unmerged, box: { x: t.x, y: t.y, width: t.width, height: rows.reduce((a, b) => a + b, 0) } };
+  return { rows, minimums, unmerged, box: { x: t.x, y: t.y, width: t.width, height: rows.reduce((a, b) => a + b, 0) },
+    ...(styled.size ? { styled } : {}) };
 }
 export function growTable(t: TableItem, measure: MeasureCell) {
   const layout = layoutTable(t, measure);
@@ -259,16 +273,17 @@ type Key = { key: string; code: string; shiftKey: boolean; altKey: boolean; meta
 export function tableKey(t: TableKeys, s: TableSelection, e: Key, editing: boolean, readOnly: boolean, composing: boolean):
     { action: TableAction } | { select: CellAddress } | { edit: CellAddress } | { choose: TableSelection } |
     { exit: boolean } | { consume: true } | undefined {
-  if (readOnly || composing) return;
+  if (composing) return;
   const cells = s.kind === "range" || s.kind === "cells";
   const axis = s.kind === "row" || s.kind === "rows" ? "row" : s.kind === "column" || s.kind === "columns" ? "column" : undefined;
   if (e.metaKey || e.ctrlKey) {
     if (!editing && e.key.toLowerCase() === "d" && !e.shiftKey && !e.altKey && s.kind !== TABLE_LEVEL)
-      return axis ? { action: { axis, at: "duplicate" } } : { consume: true };
+      return axis && !readOnly ? { action: { axis, at: "duplicate" } } : { consume: true };
     return;
   }
   const at = anchorCell(t, s);
   if (editing) {
+    if (readOnly) return;
     if (!e.altKey && e.key === "Tab") {
       const next = nextCell(t, at, e.shiftKey ? -1 : 1);
       return next ? { edit: next } : { exit: false };
@@ -277,6 +292,7 @@ export function tableKey(t: TableKeys, s: TableSelection, e: Key, editing: boole
   }
   if (e.altKey) {
     if (s.kind === TABLE_LEVEL) return;
+    if (readOnly) return;
     if (e.code === "KeyM" && !e.shiftKey) {
       if (s.kind === "cell" && mergeOf(t, at)) return { action: { at: "split" } };
       if (s.kind === "range" || axis && isRun(t, axis, chosenIds(t, s, axis))) return { action: { at: "merge" } };
@@ -289,7 +305,8 @@ export function tableKey(t: TableKeys, s: TableSelection, e: Key, editing: boole
   }
   if (e.key === "Escape") return { exit: s.kind === TABLE_LEVEL };
   if (s.kind === TABLE_LEVEL) return e.key === "Enter" ? { select: at } : undefined;
-  if (e.key === "Delete" || e.key === "Backspace") return { action: axis ? { axis, at: "delete" } : { at: "clear" } };
+  if (e.key === "Delete" || e.key === "Backspace") return readOnly ? undefined
+    : { action: axis ? { axis, at: "delete" } : { at: "clear" } };
   const arrow = e.key.startsWith("Arrow");
   if (arrow && e.shiftKey) {
     if (s.kind === "cell" || s.kind === "range") {
@@ -299,11 +316,15 @@ export function tableKey(t: TableKeys, s: TableSelection, e: Key, editing: boole
     return { consume: true };
   }
   if (s.kind === "cell" || cells) {
-    if (e.key === "Enter") return { edit: at };
+    if (e.key === "Enter") return readOnly ? { consume: true } : { edit: at };
     if (e.key === "Tab" || arrow) {
       const next = e.key === "Tab" ? nextCell(t, at, e.shiftKey ? -1 : 1) : neighbourCell(t, at, e.key);
       if (next || cells) return { select: next ?? at };
     }
+  }
+  if (readOnly && axis && (e.key === "Tab" || arrow)) {
+    const next = e.key === "Tab" ? nextCell(t, at, e.shiftKey ? -1 : 1) : neighbourCell(t, at, e.key);
+    return next ? { select: next } : { consume: true };
   }
   if (e.key === "Tab" || e.key === "Enter" || arrow) return { consume: true };
 }
@@ -314,13 +335,21 @@ export function tableCorner(t: TableItem, old: Rectangle, target: Rectangle, cor
   });
 }
 
-export type TableDraft = { cell: CellSelection; text: string };
+export type TableDraft = CellContent & { cell: CellSelection; style: Partial<Pick<CellStyleValues, "size" | "align">> };
 export type TableEntry = {
   draft: TableDraft | null;
+  current: { current: TableDraft | null };
   setDraft: (draft: TableDraft | null) => void;
+  commit: { current: () => boolean };
+  openCell: { current: (table: TableItem, at: CellAddress) => void };
+  range: { current: { start: number; end: number } | undefined };
+  setRange: (range: { start: number; end: number }) => void;
+  editRange: { current: { start: number; end: number } | undefined };
+  surfaceRevision: { current: number };
+  editor: { current: HTMLTextAreaElement | null };
   composition: { current: { base: string; offset: number; changed: boolean } | null };
   endComposition: () => void;
-  exitBefore: <T>(action: () => T, finish: () => void) => () => T;
+  exitBefore: <T>(action: () => T, finish: () => void) => () => T | undefined;
 };
 export function rebaseComposition(base: string, live: string, offset: number, inserted: string) {
   let start = 0, end = 0;

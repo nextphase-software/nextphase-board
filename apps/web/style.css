@@ -1674,6 +1674,41 @@ main:has(> .vote-hover) > .scene > .resize-handle { z-index:2; }
 .inline.table-editor textarea { overflow: hidden; color: inherit; font: inherit; line-height: inherit; overflow-wrap: break-word; }
 .inline.table-editor textarea::placeholder { color: #79737f; opacity: 1; }
 .context .table-count-invalid { color: #a3302a; }
+/* Table cell formatting */
+.table-format-controls { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.context .table-format-trigger { min-width: 28px; height: 28px; min-height: 28px; padding: 0 6px; justify-content: center; font-size: 12px; }
+.context .table-format-trigger[aria-pressed="true"], .context .table-format-trigger[aria-expanded="true"],
+.context .table-format-trigger[aria-pressed="true"]:hover:not(:disabled),
+.context .table-format-trigger[aria-expanded="true"]:hover:not(:disabled) { background: #7051cf; color: white; }
+.context .table-format-trigger[aria-expanded="true"] .tooltip { display: none; }
+.table-format-trigger[aria-pressed="mixed"], .table-format-chip[data-mixed="true"] { background: linear-gradient(135deg, transparent 50%, #8b8495 50%); }
+.table-format-chip { width: 13px; height: 13px; border: 1px solid #e9e7ed; border-radius: 50%; }
+.table-format-bold { font-weight: 700; }
+.table-format-strike { text-decoration: line-through; }
+.context:has(.table-format-menu:not([hidden])) { z-index: 6; }
+.context .table-format-menu { position: fixed; display: grid; gap: 2px; min-width: 130px; max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px); overflow: auto; background: #302d36; border: 1px solid #49454f; border-radius: 8px;
+  box-shadow: 0 7px 18px #211b2b33; padding: 8px; color: white; font-size: 12px; }
+.context .table-format-menu[hidden] { display: none; }
+.context .table-format-actions { min-width: 235px; }
+.context .table-format-menu button { justify-content: space-between; gap: 18px; text-align: left; padding: 6px 7px;
+  border-radius: 4px; color: white; font-size: 12px; }
+.context .table-format-menu button:hover:not(:disabled), .context .table-format-menu button:focus-visible,
+.context .table-format-menu button[aria-checked="true"] { color: white; background: #45414c; }
+.context .table-format-menu small { color: #ded9e3; font-size: 11px; }
+.table-format-heading { padding: 0 2px 6px; font-weight: 600; }
+.table-format-swatches { display: flex; gap: 5px; }
+.context .table-format-swatches button { width: 32px; height: 32px; min-width: 32px; min-height: 32px;
+  flex: 0 0 auto; padding: 0; border: 1px solid #ffffff40; border-radius: 50%; }
+.context .table-format-swatches button[aria-checked="true"] { outline: 1px solid white; outline-offset: 2px; }
+.context .table-format-swatches button[aria-checked="true"]:focus-visible { box-shadow: 0 0 0 5px #302d36, 0 0 0 8px #7051cf; }
+.table-format-preview { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.table-format-preview div, .table-format-preview span { position: absolute; white-space: pre; }
+.table-preview-link { border-bottom: 1px solid #7051cf; }
+.inline.table-editor textarea.table-styled-text { color: transparent; caret-color: #28272c; text-align: inherit; }
+.inline.table-editor textarea { text-align: inherit; }
+.inline.table-editor .table-color-selection { visibility: hidden; z-index: -1; }
+main:has(.table-format-menu[data-cell-text-color]:not([hidden]):focus-within) .inline.table-editor .table-color-selection { visibility: visible; }
 .table-menu-control { position: relative; display: flex; }
 .context .table-menu-button { gap: 4px; }
 .context button.table-menu-button[aria-haspopup][aria-expanded="true"] { background: white; color: #29272e; border-radius: 8px; }

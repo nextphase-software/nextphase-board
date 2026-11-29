@@ -3,11 +3,12 @@ import { count, type Board, type ItemV16 as Item } from "nextphase-board-rules/d
 import type { Mark } from "nextphase-board-rules/marks.ts";
 import { linkAddress, linkAt } from "nextphase-board-rules/text-link.ts";
 import { textUnits } from "nextphase-board-rules/styles.ts";
-import { hasRectangle, hasText, objectKind, objectType, textBox, usesShapePaint } from "nextphase-board-rules/objects/registry.ts";
+import { cellContent, cellKey, hasRectangle, hasText, isTable, objectKind, objectType, textBox, usesShapePaint, type CellAddress } from "nextphase-board-rules/objects/registry.ts";
 import { readHostedBoardLink } from "./page-links.ts";
 import { hitObject } from "./connectors.ts";
 import { lineOffset, type LinkSpan, type RunLine } from "./text-runs.ts";
 import { TEXT_INSET, TEXT_LAYOUT, type ResolvedItem } from "./geometry.ts";
+import { cellBox, cellLineHeight, TABLE_INSET } from "./table.ts";
 
 export const LINK_WORDS = {
   link: "Link", several: "Select one object to add a link", empty: "Add text first", caret: "Select words to link",
@@ -71,7 +72,8 @@ type Point = { x: number; y: number };
 type Range = { start: number; end: number };
 type LinkLayout = { height: number; runs: RunLine[] | null; links: LinkSpan[] };
 export type LinkBox = Range & { id: string; href: string; line: number; x: number; y: number; width: number; height: number };
-export type LinkHit = { id: string; href: string; run: Range; box: LinkBox; first: LinkBox };
+type CellLink = CellAddress & { generation: string; geometry: string };
+export type LinkHit = { id: string; href: string; run: Range; box: LinkBox; first: LinkBox; cell?: CellLink };
 
 export function linkBoxes(object: Item, layout: LinkLayout): LinkBox[] {
   if (!hasRectangle(object) || !hasText(object) || !objectType(object.type).richText) return [];
@@ -96,7 +98,32 @@ export function linkBoxes(object: Item, layout: LinkLayout): LinkBox[] {
 
 export function linkUnder(objects: readonly ResolvedItem[], layouts: ReadonlyMap<string, LinkLayout>, point: Point, zoom: number, editing?: string): LinkHit | undefined {
   const object = hitObject(objects, point, zoom);
-  if (!object || object.id === editing || !hasText(object)) return undefined;
+  if (!object || object.id === editing) return undefined;
+  if (isTable(object) && object.tableLayout?.styled) {
+    const layout = object.tableLayout;
+    for (const cell of object.cells) {
+      const styled = layout.styled!.get(cellKey(cell));
+      if (!styled?.links.length) continue;
+      const bounds = cellBox(object, layout, cell)!;
+      const height = cellLineHeight(styled.size);
+      const boxes = styled.links.map(span => ({
+        id: object.id, href: span.href, start: span.start, end: span.end, line: span.line,
+        x: bounds.x + TABLE_INSET + span.x, y: bounds.y + TABLE_INSET + span.line * height, width: span.width, height,
+      }));
+      const box = boxes.find(b => point.x >= b.x && point.x <= b.x + b.width && point.y >= b.y && point.y <= b.y + b.height);
+      if (!box) continue;
+      const { text, marks } = cellContent(object, cell);
+      const run = linkAt(marks, count(text), box.start, box.start + 1);
+      if (!run) continue;
+      const first = boxes.find(b => b.line === box.line && b.start >= run.start && b.end <= run.end) ?? box;
+      return { id: object.id, href: run.href, run: { start: run.start, end: run.end }, box, first,
+        cell: { row: cell.row, column: cell.column, generation: object.generation,
+          geometry: JSON.stringify([bounds, [...text].slice(run.start, run.end).join(""),
+            boxes.filter(b => b.start >= run.start && b.end <= run.end)]) } };
+    }
+    return;
+  }
+  if (!hasText(object)) return undefined;
   const layout = layouts.get(object.id);
   if (!layout) return undefined;
   const boxes = linkBoxes(object, layout);
@@ -144,7 +171,7 @@ export function editRange(selection: Range, inputType: string | undefined, befor
 }
 export const toUnits = (text: string, offset: number) => Array.from(text).slice(0, Math.max(0, offset)).join("").length;
 
-export type LinkPress = { board: string; page: string; id: string; run: Range; href: string; address: string };
+export type LinkPress = { board: string; page: string; id: string; run: Range; href: string; address: string; cell?: CellLink };
 export type LinkPointer = {
   move(point: Point, event: { buttons: number; pointerType: string }): void;
   leave(): void;

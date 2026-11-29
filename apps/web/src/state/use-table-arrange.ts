@@ -35,7 +35,7 @@ export function useTableArrange(input: TableArrangeInput) {
   const active = useRef<Moving | null>(null), press = useRef<Press | null>(null);
   const dropClick = useRef(false), live = useRef(input);
   live.current = input;
-  const allowed = !!table && !!layout && selection?.id === table.id && !input.readOnly && !input.editing;
+  const allowed = !!table && !!layout && selection?.id === table.id && !input.editing;
   const visible = allowed && !input.busy && !moving && !drag.current;
   if (!visible && (hover.row || hover.column)) setHover({});
 
@@ -51,7 +51,7 @@ export function useTableArrange(input: TableArrangeInput) {
     if (held?.target.hasPointerCapture(held.pointerId)) held.target.releasePointerCapture(held.pointerId);
   }
   const cancel = () => end();
-  const validDrag = moving && allowed && table.id === moving.press.table &&
+  const validDrag = moving && allowed && !input.readOnly && table.id === moving.press.table &&
     dragStarts(table, moving.press.grabber.axis, moving.ids);
   if (moving && !validDrag) cancel();
 
@@ -134,10 +134,10 @@ export function useTableArrange(input: TableArrangeInput) {
       cancel(); return true;
     },
     click(g, e) {
-      if (dropClick.current) { dropClick.current = false; return; }
       const { table, selection, readOnly, editing, busy, choose } = live.current;
+      if (dropClick.current) { dropClick.current = false; if (!readOnly) return; }
       if (!table || !selection || editing || busy || active.current) return;
-      choose(chooseAxis(table, selection, g.axis, g.id, readOnly ? undefined : chooseHow(e, isMac(navigator.platform))), table);
+      choose(chooseAxis(table, selection, g.axis, g.id, chooseHow(e, isMac(navigator.platform))), table);
     },
     insert(axis, gap) {
       const { action, busy, editing, readOnly } = live.current;

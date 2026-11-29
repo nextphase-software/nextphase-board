@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useRef, useState, type ClipboardEvent, type Dispatch, type DragEvent, type RefObject, type SetStateAction } from "react";
-import type { Board as SavedBoard, BoardV14 as Board, ItemV14 as Item } from "nextphase-board-rules/document.ts";
-import { count, tableCellCount } from "nextphase-board-rules/document.ts";
+import { count, tableCellCount, type Board as SavedBoard, type BoardV14 as Board, type ItemV14 as Item } from "nextphase-board-rules/document.ts";
 import { catalog } from "../activities/catalog";
 import { activityPreview, insertActivity, readActivity, type Activity, type Preview } from "../activities";
 import { codePointOffset, formatted, toggle, type Flag } from "nextphase-board-rules/marks.ts";
@@ -27,14 +26,18 @@ import type { HostedBoard } from "../team/hosted-board";
 
 import type { TableItem } from "nextphase-board-rules/document.ts";
 import type { TableOrderHint } from "nextphase-board-sync/document-adapter.ts";
-import { anchorCell, boundTable, growTable, layoutTable, tableReason, type MeasureCell, type TableAction, type TableSelection } from "../table";
+import { anchorCell, boundTable, growTable, layoutTable, tableReason, TABLE_LEVEL, type MeasureCell, type TableAction, type TableEntry, type TableSelection } from "../table";
 import { arrangeTable } from "../table-arrange";
 import { chosenIds, keepSelection } from "../table-selection";
-import { addTableData, isCanvasPasteTarget, isCsvFile, isSpreadsheetData, readCsvFile, readSpreadsheet, tableCsv, tableCsvName,
+import { addTableData, gridCsv, gridTsv, isCanvasPasteTarget, isCsvFile, isSpreadsheetData, readCsvFile, readSpreadsheet, tableCsv, tableCsvName,
   type TableDataAnchor, type TableDataItem } from "../table-csv";
+import { CELL_COPY_REFUSED, CELL_LIMIT_REFUSED, CELL_MIME, CELL_PACKET_BYTES, CELL_PACKET_REFUSED, CELL_READ_REFUSED, CELL_SELECTION_REFUSED,
+  cellPacket, cellPacketGrid, encodeCellPacket, pasteCells, readCellPacket, type CellPacket } from "../table-cell-clipboard";
+import { formatCellDraft, formatTable, tableFormatState, type TableFormatAction } from "../table-format";
 
 type Input = {
   tableSelection?: TableSelection;
+  tableEntry?: TableEntry;
   tableMeasure: MeasureCell;
   chooseTable: (selection: TableSelection, table: TableItem, announcement?: string) => void;
   growTableRows: (table: TableItem) => TableItem;
@@ -46,7 +49,7 @@ type Input = {
   growHeight: number;
   growAvailable: boolean;
   model: RefObject<Board>;
-  commit: (input: SavedBoard, recordObject?: boolean, orderIds?: readonly string[], opens?: string, movedPages?: readonly string[], tableHint?: TableOrderHint) => Board | undefined;
+  commit: (input: SavedBoard, recordObject?: boolean | "table-edit", orderIds?: readonly string[], opens?: string, movedPages?: readonly string[], tableHint?: TableOrderHint) => Board | undefined;
   historyRef: RefObject<History>;
   updateHistory: (next: History) => void;
   setDrafts: Dispatch<SetStateAction<Record<string, string>>>;
@@ -77,7 +80,7 @@ const MAP_COMMANDS: readonly string[] = ["Add child", "Add child left", "Add chi
 type CopyRecord = { id: number; text: string; state: "pending" | "written" | "refused" };
 
 export function useEditingCommands({
-  tableSelection, tableMeasure, chooseTable, growTableRows, pages: navigation, tool, connectorStyle, shapeSession, growHeight, growAvailable, model, commit, historyRef, updateHistory, setDrafts, finishTextSession,
+  tableSelection, tableEntry, tableMeasure, chooseTable, growTableRows, pages: navigation, tool, connectorStyle, shapeSession, growHeight, growAvailable, model, commit, historyRef, updateHistory, setDrafts, finishTextSession,
   setMessage, messageSequence, alive, select, selected, setInline, scene, view, setView,
   displayedObjects, commandReason, selectionReason, clipboardState, editingState,
   arrangementMembers, lineCount, measureNode, editor, selector, setPanel, setTool, hosted,
@@ -86,6 +89,10 @@ export function useEditingCommands({
   const [objectClipboard, setObjectClipboard] = useState<Snapshot | null>(null);
   const [templatePreviews, setTemplatePreviews] = useState<Record<string, Preview>>({});
   const copyRecord = useRef<CopyRecord | null>(null);
+  const cellCopy = useRef(0);
+  const cellCommands = useRef({ target: cellTarget, apply: applyCells, export: exportSelection, pasteReason, selectionKey: "" });
+  const activeSelection = JSON.stringify([model.current.boardId, pages.id, [...selected], tableSelection]);
+  cellCommands.current = { target: cellTarget, apply: applyCells, export: exportSelection, pasteReason, selectionKey: activeSelection };
   const latest = useRef({ commandReason, view, page: pages.id, applyTableBatch });
   latest.current = { commandReason, view, page: pages.id, applyTableBatch };
   async function loadTemplates() {
@@ -154,7 +161,7 @@ export function useEditingCommands({
   }
   function dataExchangeReason(invalidObjectText = clipboardState.invalidObjectText) {
     return selectionReason === TIDY_WAIT ? TIDY_WAIT : editingCommandReason({
-      ...clipboardState, invalidObjectText, readOnly: clipboardState.readOnly || hosted?.canEdit === false,
+      ...clipboardState, invalidObjectText, readOnly: clipboardState.readOnly || hosted?.snapshot.role === "viewer" || hosted?.canEdit === false,
     });
   }
   const voting = () => !!hosted?.voting?.mode;
@@ -246,10 +253,8 @@ export function useEditingCommands({
     return { reason, table: !reason && !voting() && object && isTable(object) ? object : undefined };
   }
   const exportState = exportAvailability();
-  const exportTable = Object.assign(() => {
-    const { table } = exportAvailability();
-    if (!table) return false;
-    const url = URL.createObjectURL(new Blob([tableCsv(table)], { type: "text/csv;charset=utf-8" }));
+  function downloadTable(csv: string) {
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
     link.download = tableCsvName(model.current.title);
@@ -257,13 +262,142 @@ export function useEditingCommands({
     setTimeout(() => URL.revokeObjectURL(url), 0);
     scene.current?.focus();
     return true;
+  }
+  const exportTable = Object.assign(() => {
+    const { table } = exportAvailability();
+    return !!table && downloadTable(tableCsv(table));
   }, { reason: exportState.reason, disabled: !exportState.table });
+  function selectedTable() {
+    const table = model.current.objects.find(o => o.id === tableSelection?.id && o.page === pages.id);
+    return table && isTable(table) && selected.size === 1 && selected.has(table.id) ? table : undefined;
+  }
+  function cellTarget() {
+    const table = selectedTable();
+    if (tableEntry?.current.current || !table || !tableSelection || tableSelection.kind === TABLE_LEVEL) return;
+    const board = model.current;
+    return { table, selection: tableSelection, key: JSON.stringify([board.boardId, pages.id, table.id, table.generation,
+      tableSelection, hosted?.snapshot.role]) };
+  }
+  function copyReason() {
+    return voting() ? "Finish the current action first." : editingCommandReason({ ...clipboardState, readOnly: false });
+  }
+  function copyCells(event: ClipboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || !isCanvasPasteTarget(event)) return;
+    const target = cellTarget();
+    if (!target || copyReason()) return;
+    const packet = cellPacket(target.table, target.selection), raw = packet && encodeCellPacket(packet);
+    if (!packet || raw === null) { setMessage(CELL_COPY_REFUSED); return; }
+    try {
+      const text = packet.cells.length === 1 ? packet.cells[0].text : gridTsv(cellPacketGrid(packet));
+      event.clipboardData.setData("text/plain", text);
+      event.clipboardData.setData(CELL_MIME, raw);
+      event.preventDefault();
+      cellCopy.current++;
+    } catch { setMessage(CELL_COPY_REFUSED); }
+  }
+  function menuCopy() {
+    const before = cellCopy.current;
+    scene.current?.focus();
+    try { document.execCommand("copy"); } catch { /* Platform clipboard was unavailable. */ }
+    if (before === cellCopy.current) setMessage(CELL_COPY_REFUSED);
+  }
+  function pasteReason() {
+    return dataExchangeReason() || (voting() ? "Finish the current action first." : "");
+  }
+  function applyCells(packet: CellPacket, key: string) {
+    const target = cellCommands.current.target();
+    if (!target || target.key !== key) { setMessage(CELL_SELECTION_REFUSED); return; }
+    const reason = pasteReason();
+    if (reason) { setMessage(reason); return; }
+    const result = pasteCells(model.current, target.table, target.selection, packet, { localDraft: !hosted });
+    if (!result) return;
+    if ("reason" in result) { setMessage(result.reason); return; }
+    if (hosted) {
+      let accepted = result.selection, first = true;
+      void hosted.pasteCells(board => {
+        const before = board.objects.find(o => o.id === target.table.id);
+        if (!before || !isTable(before) || before.generation !== target.table.generation) return "selection_changed";
+        const plan = first && JSON.stringify(before) === JSON.stringify(target.table) ? result : pasteCells(board, before, target.selection, packet);
+        first = false;
+        if (!plan) return "paste_no_change";
+        if ("reason" in plan) return plan.reason;
+        accepted = plan.selection;
+        return { before, after: plan.table, addresses: plan.addresses };
+      }, pages.id, () => cellCommands.current.target()?.key === key)
+        .then(reason => {
+          if (reason === "paste_no_change") return;
+          if (reason) {
+            if (reason.startsWith("Could not paste cells:")) { setMessage(reason); return; }
+            setMessage(["message_too_large", "document_too_large", "table_order_limit"].includes(reason) ? CELL_LIMIT_REFUSED
+              : reason === "edit_pending" ? "Wait for this board to finish saving before pasting cells."
+              : reason === "role_too_low" ? "Read-only: editing commands are unavailable."
+              : reason === "selection_changed" ? CELL_SELECTION_REFUSED : "Could not paste cells: the destination changed.");
+            return;
+          }
+          const latest = cellCommands.current.target();
+          if (latest?.key === key) chooseTable(keepSelection(latest.table, accepted), latest.table);
+        });
+    } else {
+      const saved = commit(result.board, true);
+      if (saved) chooseTable(result.selection, result.table);
+    }
+  }
+  const cellPaste = (next: (event: ClipboardEvent<HTMLDivElement>) => unknown) => (event: ClipboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented) return;
+    if (!isCanvasPasteTarget(event)) return next(event);
+    const target = cellTarget();
+    if (!target || !Array.from(event.clipboardData.types).includes(CELL_MIME)) return next(event);
+    event.preventDefault();
+    const reason = pasteReason();
+    if (reason) { setMessage(reason); return; }
+    const packet = readCellPacket(event.clipboardData.getData(CELL_MIME));
+    if (packet) applyCells(packet, target.key);
+    else setMessage(CELL_PACKET_REFUSED);
+  };
+  async function menuPaste() {
+    const target = cellTarget();
+    if (!target) return;
+    const reason = pasteReason();
+    if (reason) { setMessage(reason); return; }
+    let blob: Blob | undefined;
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find(type => type === CELL_MIME || type === "web " + CELL_MIME);
+        if (type) { blob = await item.getType(type); break; }
+      }
+    } catch { /* Permission or platform transport may withhold the format. */ }
+    if (!blob) { setMessage(CELL_READ_REFUSED); return; }
+    let packet: CellPacket | null = null;
+    try {
+      if (blob.size <= CELL_PACKET_BYTES) packet = readCellPacket(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await blob.arrayBuffer()));
+    } catch { /* An invalid Board packet is refused as a whole. */ }
+    if (!packet) { setMessage(CELL_PACKET_REFUSED); return; }
+    if (cellCommands.current.target()?.key !== target.key) { setMessage(CELL_SELECTION_REFUSED); return; }
+    const currentReason = cellCommands.current.pasteReason();
+    if (currentReason) { setMessage(currentReason); return; }
+    scene.current?.focus();
+    cellCommands.current.apply(packet, target.key);
+  }
+  function exportSelection(): "handled" | "blocked" | "fall-through" {
+    if (tableEntry?.current.current) return "blocked";
+    const target = cellTarget();
+    if (!target) return "fall-through";
+    const reason = dataExchangeReason(false);
+    if (reason || voting()) { if (reason) setMessage(reason); return "blocked"; }
+    const packet = cellPacket(target.table, target.selection);
+    if (!packet) return "blocked";
+    downloadTable(gridCsv(cellPacketGrid(packet)));
+    return "handled";
+  }
   const ownCopy = (text: string) => !!(objectClipboard && copyRecord.current &&
     (copyRecord.current.text === text || copyRecord.current.state === "refused"));
-  const tableData = { ownCopy, paste, drop, exportTable, importButton: {
+  const tableData = { ownCopy, paste, drop, exportTable, copyCells, cellPaste, exportSelection: () => cellCommands.current.export(), importButton: {
     shown: hosted?.snapshot.role !== "viewer", disabled: !canAddTable(), choose: chooseCsv,
   } };
-  function clipboardCommand(name: ClipboardCommand) {
+  function clipboardCommand(name: ClipboardCommand, keyboard?: "canvas" | "descendant"): "native" | void {
+    if (keyboard && name === "Copy" && cellTarget()) return "native";
+    if (keyboard === "descendant") return;
+    if (name === "Cut" && cellTarget()) return;
     if (selectionReason === TIDY_WAIT) { setMessage(selectionReason); return; }
     const reason = clipboardReason(name, selected, objectClipboard, clipboardState, model.current.objects);
     if (reason) { setMessage(reason); return; }
@@ -338,7 +472,7 @@ export function useEditingCommands({
     }
     finishTextSession();
     if (hosted && (name === "Undo" || name === "Redo")) {
-      hosted.inverse(name === "Undo" ? "undo" : "redo");
+      hosted.inverse(name === "Undo" ? "undo" : "redo", () => cellCommands.current.selectionKey === activeSelection);
       setDrafts({}); setInline(false);
       return;
     }
@@ -464,12 +598,33 @@ export function useEditingCommands({
     scene.current?.focus();
   }
   function tableSize(value: Style["textSize"]) {
-    if (commandReason || !tableSelection) return;
-    const t = model.current.objects.find(o => o.id === tableSelection.id);
-    if (!t || !isTable(t) || t.textSize === value) return;
-    commit({ ...model.current, objects: model.current.objects.map(o => o === t ? growTableRows({ ...t, textSize: value }) : o) }, true);
-    scene.current?.focus();
+    applyFormat({ kind: "size", value });
   }
+  function applyFormat(action: TableFormatAction) {
+    const table = selectedTable(), draft = tableEntry?.current.current;
+    if (!table || !tableSelection || voting() || clipboardState.readOnly || hosted?.canEdit === false ||
+        editingState.composing || editingState.pointerGesture) return;
+    if (draft) {
+      if (count(draft.text) <= 1000) tableEntry!.setDraft(formatCellDraft(table, draft, action, tableEntry?.range.current));
+      return;
+    }
+    if (commandReason) return;
+    const next = formatTable(table, tableSelection, action);
+    if (next === table) return;
+    try {
+      const candidate = { ...model.current, objects: model.current.objects.map(o => o === table ? next : o) };
+      commit(candidate, "table-edit");
+    }
+    catch (error) { setMessage(String(error)); }
+  }
+  const formattingTable = selectedTable();
+  const draft = tableEntry?.draft ?? undefined;
+  const tableFormat = formattingTable && tableSelection ? {
+    state: tableFormatState(formattingTable, tableSelection, draft, tableEntry?.range.current), editing: !!draft,
+    cellLevel: tableSelection.kind !== TABLE_LEVEL, revision: tableEntry?.surfaceRevision.current ?? 0, key: JSON.stringify([model.current.boardId, pages.id, formattingTable.generation, tableSelection]),
+    apply: applyFormat, copy: menuCopy, paste: menuPaste, export: exportSelection, commit: () => tableEntry?.commit.current() ?? true,
+    editor: tableEntry?.editor, range: tableEntry?.range, copyReason: copyReason(),
+  } : undefined;
   function arrangementReason(name: ArrangeCommand) {
     if (selectionReason === TIDY_WAIT) return selectionReason;
     if (name === "Connect") return editingCommandReason(editingState) ||
@@ -533,6 +688,10 @@ export function useEditingCommands({
     commit({ ...model.current, objects }, true);
   }
   function toggleFormat(flag: Flag) {
+    if (selectedTable()) {
+      if (flag !== "italic") applyFormat({ kind: flag });
+      return;
+    }
     if (selectionReason || model.current.objects.some((o) => selected.has(o.id) && hasRectangle(o) && !isMedia(o) && !isLink(o) && !objectType(o.type).richText)) return;
     finishTextSession();
     const field = editor.current;
@@ -612,5 +771,5 @@ export function useEditingCommands({
     finishTextSession();setInline(false);commit({...model.current,objects},true);
   }, color: strokeColor, weight: strokeWeight };
   const shapeCommands = { changeShape, changeFill: changeShapeFill, changeBorder: changeShapeBorder, grow };
-  return { tableData, tableAction, tableSize, connectorCommands, strokeCommands, loadTemplates, templateCommands, templatePreviews, shapeCommands, setSection, objectClipboard, command, clipboardCommand, arrangementReason, arrange, changeStyle, toggleFormat };
+  return { tableData, tableAction, tableSize, tableFormat, connectorCommands, strokeCommands, loadTemplates, templateCommands, templatePreviews, shapeCommands, setSection, objectClipboard, command, clipboardCommand, arrangementReason, arrange, changeStyle, toggleFormat };
 }

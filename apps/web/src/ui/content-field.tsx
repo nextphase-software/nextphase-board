@@ -107,22 +107,49 @@ export function ContentField({
   if (item && isTable(item)) {
     const draft = tableEntry.draft;
     if (!inline || !draft || draft.cell.id !== item.id) return null;
+    const range = tableEntry.range.current;
+    const highlight = links?.highlight ?? (range && range.start < range.end ? range : undefined);
     const close = () => { finishTextSession(); setInline(false); };
-    return <textarea key={draft.cell.row + ":" + draft.cell.column} ref={editor} className="table-textarea"
-      aria-label={editorName(item, draft.cell, tableName)} placeholder="Add text" value={draft.text}
-      readOnly={readOnly || busy} onChange={e => changeCell(e.currentTarget.value)}
+    const selection = (field: HTMLTextAreaElement) => ({ start: codePointOffset(field.value, field.selectionStart),
+      end: codePointOffset(field.value, field.selectionEnd) });
+    return <>
+    <textarea key={draft.cell.row + ":" + draft.cell.column} ref={field => { editor.current = field; tableEntry.editor.current = field; }}
+      className={"table-textarea" + (draft.marks.length ? " table-styled-text" : "") + (links?.open ? " link-open" : "")}
+      aria-label={editorName(item, draft.cell, tableName)} dir="auto" placeholder="Add text" value={draft.text}
+      readOnly={readOnly || busy} onChange={e => {
+        const before = tableEntry.current.current?.text ?? draft.text, range = tableEntry.editRange.current;
+        const inputType = (e.nativeEvent as InputEvent | undefined)?.inputType;
+        if (range && inputType) tableEntry.editRange.current = editRange(range, inputType, before, e.currentTarget.value);
+        changeCell(e.currentTarget.value);
+      }}
+      onFocus={e => tableEntry.setRange(selection(e.currentTarget))}
+      onSelect={e => tableEntry.setRange(selection(e.currentTarget))}
+      onBeforeInput={e => { tableEntry.editRange.current = selection(e.currentTarget); }}
+      onPaste={e => {
+        tableEntry.editRange.current = selection(e.currentTarget);
+        if (links?.paste(e.nativeEvent)) e.preventDefault();
+      }}
       onKeyDown={e => {
-        e.stopPropagation();
+        if (links?.key(e.nativeEvent)) { e.preventDefault(); e.stopPropagation(); return; }
+        if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "s") e.stopPropagation();
+        tableEntry.editRange.current = selection(e.currentTarget);
         if (composing || e.nativeEvent.isComposing) {
           if (e.key === "Tab" || e.key === "Enter" || e.key === "Escape") e.preventDefault();
           return;
         }
+        if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+          const key = e.key.toLowerCase();
+          const flag = key === "b" && !e.shiftKey ? "bold" : key === "x" && e.shiftKey ? "strike" : null;
+          if (flag) { e.preventDefault(); toggleFormat(flag); return; }
+        }
         const result = tableKey(item, draft.cell, e, true, readOnly, false);
         if (!result) return;
         e.preventDefault();
-        if (cellInvalidNotice) { setMessage(cellInvalidNotice); return; }
+        if (cellInvalidNotice && e.key !== "Escape") { setMessage(cellInvalidNotice); return; }
         if ("edit" in result) editCell(item, result.edit);
-        else if ("exit" in result) { close(); document.querySelector<HTMLElement>(".scene")?.focus(); }
+        else if ("exit" in result && (e.key === "Escape" && cellInvalidNotice || tableEntry.commit.current())) {
+          close(); document.querySelector<HTMLElement>(".scene")?.focus();
+        }
       }}
       onCompositionStart={e => {
         tableEntry.composition.current = { base: draft.text, offset: e.currentTarget.selectionStart, changed: false };
@@ -132,7 +159,15 @@ export function ContentField({
         setComposing(false);
         finishCellComposition(e.currentTarget.value, e.data);
       }}
-      onBlur={() => { setComposing(false); close(); }} />;
+      onBlur={e => {
+        if (links?.keepsEditing(e.relatedTarget) || e.relatedTarget instanceof Element &&
+            e.relatedTarget.closest(".table-format-controls")) return;
+        if (tableEntry.commit.current()) close();
+        else if (tableEntry.current.current && cellInvalidNotice) requestAnimationFrame(() => editor.current?.focus());
+      }} />
+    {highlight && <div className={links?.highlight ? "link-selection" : "link-selection table-color-selection"} aria-hidden="true"
+      ref={overlay => overlay && editor.current ? selectionHighlight(overlay, editor.current, highlight) : undefined} />}
+    </>;
   }
   if (item && !hasText(item)) return null;
   const type = item ? objectType(item.type) : undefined;

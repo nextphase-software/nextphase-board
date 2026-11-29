@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as Y from "yjs";
 import type { BoardV12, ItemV12 } from "nextphase-board-rules/document.ts";
-import { hasEnds, hasText, isMindNode, type MindNodeKeys } from "nextphase-board-rules/objects/registry.ts";
+import { hasEnds, hasText, isMindNode, isTable, type MindNodeKeys } from "nextphase-board-rules/objects/registry.ts";
 import { normalize } from "nextphase-board-rules/marks.ts";
 
 export function repair(doc: Y.Doc, before: BoardV12, merged: BoardV12) {
@@ -23,6 +23,15 @@ export function repair(doc: Y.Doc, before: BoardV12, merged: BoardV12) {
     }
     const gone = new Set(removed.map((object) => object.id));
     const remaining = merged.objects.filter((object) => !gone.has(object.id));
+    for (const object of remaining) if (isTable(object)) {
+      const rows = new Set(object.rows.map(row => row.id)), columns = new Set(object.columns.map(column => column.id));
+      const styles = objects.get(object.id)!.get("cellStyleMap") as Y.Map<unknown>;
+      for (const key of styles.keys()) {
+        const [row, column] = key.split(":");
+        if (rows.has(row) && columns.has(column)) continue;
+        styles.delete(key); changed = true;
+      }
+    }
     for (const object of remaining) if (hasText(object)) {
       const marks = normalize(object.marks, Array.from(object.text).length);
       if (JSON.stringify(marks) !== JSON.stringify(object.marks)) {

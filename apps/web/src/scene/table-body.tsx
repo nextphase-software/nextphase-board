@@ -7,6 +7,8 @@ import { cellBox, TABLE_LEVEL, cellLineHeight, selectionOutlines, tableGridLines
   type TableLayout, type TableSelection, type TableBorder, type TableGhost, type CellSelection } from "../table";
 
 import { dropLine, type TableDragDrawing } from "../table-arrange";
+import { cellColor, cellFill } from "../table-format";
+import { lineOffset } from "../text-runs";
 
 const grid = "#d9dfe7";
 const selectionInk = "#518de0";
@@ -15,12 +17,35 @@ function cellTexts(object: TableItem, layout: TableLayout, keep: (cell: TableIte
   const fontSize = textUnits(object.textSize), textLine = cellLineHeight(fontSize);
   return object.cells.filter(keep).map(cell => {
     const b = cellBox(object, layout, cell)!;
+    const styled = layout.styled?.get(cellKey(cell));
+    if (styled) {
+      const lineHeight = cellLineHeight(styled.size), width = b.width - TABLE_INSET * 2;
+      return <Group key={cellKey(cell)} x={b.x + TABLE_INSET} y={b.y + TABLE_INSET}>
+        {styled.lines.map((line, i) => <Group key={i} x={lineOffset(styled.align, width, line.width)} y={i * lineHeight}>
+          {line.pieces.map((piece, j) => <Text key={j} x={piece.x} direction={piece.direction} fontFamily="system-ui" fontSize={styled.size}
+            lineHeight={lineHeight / styled.size} fontStyle={piece.style.bold ? "bold" : "normal"}
+            textDecoration={piece.style.strike ? "line-through" : ""} fill={cellColor(piece.style.color)} text={piece.text} />)}
+        </Group>)}
+        {styled.links.map((link, i) => <Line key={i} points={[link.x, link.line * lineHeight + styled.size + 2,
+          link.x + link.width, link.line * lineHeight + styled.size + 2]} stroke="#7051cf" strokeWidth={1} />)}
+      </Group>;
+    }
     return <Text key={cellKey(cell)} x={b.x + TABLE_INSET} y={b.y + TABLE_INSET}
       width={b.width - TABLE_INSET * 2} fontFamily="system-ui" fontSize={fontSize} lineHeight={textLine / fontSize}
       fill="#28272c" wrap="word" text={cell.text} />;
   });
 }
 
+function cellFills(object: TableItem, layout: TableLayout) {
+  const outer = layout.box;
+  return object.cellStyles.filter(style => style.fill).map(style => {
+    const box = cellBox(object, layout, style)!;
+    const left = box.x === outer.x, right = box.x + box.width === outer.x + outer.width;
+    const top = box.y === outer.y, bottom = box.y + box.height === outer.y + outer.height;
+    return <Rect key={cellKey(style)} {...box} fill={cellFill(style.fill)}
+      cornerRadius={[top && left ? 12 : 0, top && right ? 12 : 0, bottom && right ? 12 : 0, bottom && left ? 12 : 0]} />;
+  });
+}
 function runBox(object: TableItem, layout: TableLayout, drag: TableDragDrawing) {
   const selection: TableSelection = drag.axis === "row" ? { kind: "rows", id: object.id, rows: drag.ids, start: drag.ids[0] }
     : { kind: "columns", id: object.id, columns: drag.ids, start: drag.ids[0] };
@@ -39,6 +64,8 @@ export function TableBody({ object, layout, selection, editing, border, zoom, se
   const highlight = border && resizeLines(border, object, layout, lines, zoom);
   return <Group>
     <Rect {...box} cornerRadius={12} fill="#ffffff" stroke={grid} strokeWidth={1} />
+    {cellFills(object, layout)}
+    {object.cellStyles.some(style => style.fill) && <Rect {...box} cornerRadius={12} stroke={grid} strokeWidth={1} />}
     {lines.map(line => <Line key={line.id} points={line.points} stroke={grid} strokeWidth={1} />)}
     {cellTexts(object, layout, cell => cellKey(cell) !== editingKey)}
     {faded && <Rect x={faded.x + 1 / zoom} y={faded.y + 1 / zoom} width={faded.width - 2 / zoom} height={faded.height - 2 / zoom} fill="rgba(245,247,250,0.85)" />}
@@ -68,6 +95,7 @@ export function TableDragGhost({ object, layout, drag, zoom }: {
       shadowColor="rgb(20,18,26)" shadowOpacity={0.18} shadowBlur={24 / zoom} shadowOffsetY={8 / zoom} />
     <Group clipX={0} clipY={0} clipWidth={width} clipHeight={height}>
       <Group x={-source.x} y={-source.y}>
+        {cellFills(object, layout)}
         {tableGridLines(object, layout).map(line => <Line key={line.id} points={line.points} stroke={grid} strokeWidth={1 / zoom} />)}
         {cellTexts(object, layout, cell => drag.ids.includes(cell[drag.axis]))}
       </Group>

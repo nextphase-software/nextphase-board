@@ -18,6 +18,7 @@ import { ArrangeControls } from "./arrange-controls";
 import { ImageControls, type DescriptionControl } from "./image-controls";
 
 import { TableControls } from "./table-controls";
+import { TableFormatControls, type TableFormatModel } from "./table-format-controls";
 import { anchorCell, type TableSelection, type TableAction } from "../table";
 import type { CellAddress } from "nextphase-board-rules/objects/registry.ts";
 import type { TableItem } from "nextphase-board-rules/document.ts";
@@ -31,6 +32,7 @@ type Props = {
   links: LinkBar;
   textLinks: TextLinkControls;
   tableSelection?: TableSelection;
+  tableFormat?: TableFormatModel;
   tableDraft?: string;
   tableResizing: boolean;
   tableCells: number;
@@ -97,7 +99,7 @@ type Props = {
   command: (name: "Undo" | "Redo" | "Duplicate" | "Delete" | "Cut" | MapCommand) => void;
 };
 
-export function ContextBar({ tableSelection, tableDraft, tableResizing, tableCells, cellInvalidNotice, setMessage, tableAction, tableSize, editCell, exportTable,
+export function ContextBar({ tableSelection, tableFormat, tableDraft, tableResizing, tableCells, cellInvalidNotice, setMessage, tableAction, editCell, exportTable,
   moveToPage, links, textLinks, tapeSelection, tidy, board, imageCount, imagesOnly, description, strokeSelection, strokeCommands, connectorObjects, connectorCommands, connectorPopup, connectorOnly, connectorCount, duplicateReason, shapeSelection, shapeCommands, shapePopup, contextBar, contextFits, contextLeft, contextTop, item, selected, readOnly, composing, busy,
   inline, richText, finishTextSession, setInline, scene, edit, text, colourControl, colourButton,
   selectionReason, colourLabel, swatchOpen, setArrangeFor, setSwatchFor, selectionKey,
@@ -169,9 +171,12 @@ export function ContextBar({ tableSelection, tableDraft, tableResizing, tableCel
       {table && tableSelection ? <TableControls key={JSON.stringify(tableSelection)} table={table} selection={tableSelection} cells={tableCells}
         edit={() => editCell(table, anchorCell(table, tableSelection))} done={() => {
           if (cellInvalidNotice) { setMessage(cellInvalidNotice); return; }
+          if (tableFormat && !tableFormat.commit()) return;
           finishTextSession(); setInline(false); scene.current?.focus();
         }} draft={inline ? tableDraft : undefined} invalid={!!cellInvalidNotice} readOnly={readOnly} composing={composing}
-        reason={selectionReason} action={tableAction} size={tableSize} exportTable={exportTable} copyLink={copyLink}>{arrangeTools}{objectCommands}</TableControls> : tapeSelection.only ? <><TapeControls selection={tapeSelection} commands={strokeCommands} reason={selectionReason} />{moveToPage}{copyLink}{(["Duplicate","Delete"] as const).map(name=><button key={name} className="icon-button" aria-label={name} disabled={!!(name==="Duplicate"?duplicateReason:selectionReason)} onClick={()=>command(name)}><Icon name={name} /><span className="tooltip">{name}</span></button>)}</> : strokeSelection.only ? <StrokeControls moveToPage={<>{moveToPage}{copyLink}</>} selection={strokeSelection} commands={strokeCommands} reason={selectionReason} remove={() => command("Delete")} /> : connectorOnly ? <ConnectorControls moveToPage={<>{moveToPage}{copyLink}</>} objects={connectorObjects} commands={connectorCommands} popup={connectorPopup} count={selected.size} empty={!text} reason={selectionReason} edit={edit} remove={() => command("Delete")} /> : <>
+        reason={selectionReason} action={tableAction} exportTable={exportTable} copyLink={copyLink}
+        format={tableFormat && (!readOnly || tableFormat.cellLevel) && <TableFormatControls model={tableFormat} visible={visible}
+          reason={composing ? "Finish the current action first." : cellInvalidNotice || selectionReason} readOnly={readOnly} link={textLinks.link} />}>{arrangeTools}{objectCommands}</TableControls> : tapeSelection.only ? <><TapeControls selection={tapeSelection} commands={strokeCommands} reason={selectionReason} />{moveToPage}{copyLink}{(["Duplicate","Delete"] as const).map(name=><button key={name} className="icon-button" aria-label={name} disabled={!!(name==="Duplicate"?duplicateReason:selectionReason)} onClick={()=>command(name)}><Icon name={name} /><span className="tooltip">{name}</span></button>)}</> : strokeSelection.only ? <StrokeControls moveToPage={<>{moveToPage}{copyLink}</>} selection={strokeSelection} commands={strokeCommands} reason={selectionReason} remove={() => command("Delete")} /> : connectorOnly ? <ConnectorControls moveToPage={<>{moveToPage}{copyLink}</>} objects={connectorObjects} commands={connectorCommands} popup={connectorPopup} count={selected.size} empty={!text} reason={selectionReason} edit={edit} remove={() => command("Delete")} /> : <>
       {links.only ? <LinkControls bar={links} reason={selectionReason} /> : imagesOnly ? <ImageControls count={imageCount} control={description} /> : <>
       <ShapeControls part="kind" selection={shapeSelection} commands={shapeCommands} reason={selectionReason} popup={shapePopup} />
       {(!shapeSelection.objects.length || connectorCount > 0 || strokeSelection.objects.length > 0 || tapeSelection.objects.length > 0) && <span>{item ? objectType(item.type).label : selected.size + " objects"}</span>}

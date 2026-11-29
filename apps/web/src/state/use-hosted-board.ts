@@ -3,9 +3,10 @@ import { useEffect, type ClipboardEvent, type Dispatch, type RefObject, type Set
 import type { BoardV14 } from "nextphase-board-rules/document.ts";
 import type { HostedBoard } from "../team/hosted-board";
 
-import { isTable, cellText } from "nextphase-board-rules/objects/registry.ts";
+import { isTable, cellContent, cellStyle } from "nextphase-board-rules/objects/registry.ts";
 import type { TableItem } from "nextphase-board-rules/document.ts";
-import { rebaseComposition, validTableSelection, type TableSelection, type TableEntry } from "../table";
+import { validTableSelection, type TableSelection, type TableEntry } from "../table";
+import { toUnits } from "../text-links";
 import { isCanvasPasteTarget } from "../table-csv";
 
 type Input = { hosted?: HostedBoard; model: RefObject<BoardV14>; load: (board: BoardV14) => void;
@@ -39,10 +40,11 @@ export function useHostedBoard({ hosted, model, load, setBoard, setTitle, setRea
       const old = before.objects.find(o => o.id === selection.id);
       const next = after.objects.find(o => o.id === selection.id);
       const table = next && isTable(next) && old?.page === next.page ? next : undefined;
-      const draft = tables.entry.draft;
+      const draft = tables.entry.current.current;
       const label = hosted.presence.others.find(p => p.connection === change.connection)?.label;
       const result = validTableSelection(table, selection, !!draft, change.origin, label, old && isTable(old) ? old : undefined);
       if (!result.selection || result.selection !== selection) {
+        tables.entry.setDraft(null);
         if (draft || composing) tables.focus();
         tables.cancelDrag();
         tables.finish();
@@ -51,13 +53,30 @@ export function useHostedBoard({ hosted, model, load, setBoard, setTitle, setRea
         if (result.selection && table) tables.choose(result.selection, table);
         else select("");
         if (result.notice) tables.setMessage(result.notice);
-      } else if (draft && table && old && isTable(old) && cellText(old, draft.cell) !== cellText(table, draft.cell)) {
-        const live = cellText(table, draft.cell), composition = tables.entry.composition.current;
-        if (composition) {
-          composition.offset = rebaseComposition(composition.base, live, composition.offset, "").caret;
-          composition.base = live;
-          composition.changed = true;
-        } else tables.entry.setDraft({ ...draft, text: live });
+      } else if (draft && table && old && isTable(old)) {
+        const prior = cellContent(old, draft.cell), live = cellContent(table, draft.cell);
+        const contentChanged = JSON.stringify(prior) !== JSON.stringify(live);
+        const dirty = prior.text !== draft.text || JSON.stringify(prior.marks) !== JSON.stringify(draft.marks) ||
+          Object.keys(draft.style).length > 0 || composing;
+        const beforeStyle = cellStyle(old, draft.cell), afterStyle = cellStyle(table, draft.cell);
+        const styleConflict = Object.hasOwn(draft.style, "size") && (beforeStyle?.size ?? old.textSize) !== (afterStyle?.size ?? table.textSize) ||
+          Object.hasOwn(draft.style, "align") && beforeStyle?.align !== afterStyle?.align;
+        if (styleConflict || contentChanged && dirty) {
+          tables.entry.surfaceRevision.current++;
+          tables.entry.setDraft(null);
+          tables.finish(); setInline(false); tables.endComposition();
+          tables.focus();
+          tables.setMessage("This cell changed while you were editing it.");
+        } else if (contentChanged) {
+          tables.entry.surfaceRevision.current++;
+          const range = tables.entry.range.current;
+          tables.entry.setDraft({ ...draft, ...live });
+          requestAnimationFrame(() => {
+            const field = tables.entry.editor.current;
+            if (!field?.isConnected || !range) return;
+            field.focus(); field.setSelectionRange(toUnits(field.value, range.start), toUnits(field.value, range.end));
+          });
+        }
       }
     };
   }

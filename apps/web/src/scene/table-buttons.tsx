@@ -25,15 +25,16 @@ export function TableButtons({ object, selection, editing, busy, readOnly, zoom,
       }
     }}>{label}</span>;
   }
-  if (readOnly || editing || busy && !arrange?.dragging || !object?.tableLayout || !selection) return null;
-  const existing = tableButtons(object, object.tableLayout, selection, zoom);
+  if (editing || busy && !arrange?.dragging || !object?.tableLayout || !selection) return null;
+  const existing = tableButtons(object, object.tableLayout, selection, zoom)
+    .filter(button => !readOnly || button.action === "select");
   const hovered = arrange && !arrange.dragging ? hoverControls(object, object.tableLayout, selection, arrange.hover, zoom, cells) : undefined;
-  const buttons = arrange?.dragging ? existing.filter(b => b.action === "select" && b.axis === arrange.dragging!.axis && b.selected)
+  const buttons = !readOnly && arrange?.dragging ? existing.filter(b => b.action === "select" && b.axis === arrange.dragging!.axis && b.selected)
     : [...existing, ...hovered?.grabbers ?? []];
   const grabbers = buttons.map(b => {
     const grab = b.action === "select", name = grab ? `Select ${b.axis} ${b.index + 1}` : `Add ${b.axis}`;
     const reason = grab ? "" : tableReason(object, b.axis, "add");
-    const gestures = arrange && grab ? {
+    const gestures = arrange && grab && !readOnly ? {
       onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => arrange.press(b, e.nativeEvent, e.currentTarget),
       onPointerMove: (e: React.PointerEvent<HTMLButtonElement>) => arrange.move(e.nativeEvent),
       onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => { e.stopPropagation(); arrange.release(e.nativeEvent); },
@@ -60,7 +61,7 @@ export function TableButtons({ object, selection, editing, busy, readOnly, zoom,
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#1665d8" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M7 2.8v8.4M2.8 7h8.4" /></svg>}
     </button>;
   });
-  const dots = hovered?.dots.map(dot => <button key={`insert:${dot.axis}:${dot.gap}`} type="button" tabIndex={-1}
+  const dots = (readOnly ? undefined : hovered?.dots)?.map(dot => <button key={`insert:${dot.axis}:${dot.gap}`} type="button" tabIndex={-1}
       className={`table-insert table-insert-${dot.axis}`} aria-label={dot.name} title={dot.reason || undefined}
       disabled={!!dot.reason} style={pos(dot)} onClick={() => { arrange!.insert(dot.axis, dot.gap); focus(); }}>
       <span className="table-insert-dot" aria-hidden="true">
@@ -71,6 +72,6 @@ export function TableButtons({ object, selection, editing, busy, readOnly, zoom,
         : { left: 11, top: 26, width: 2, height: dot.length * zoom }} />
       <span className="tooltip">{dot.reason || words.insertTip(dot.axis)}</span>
     </button>) ?? [];
-  const square = arrange?.square && <span key="drag-square" className="table-drag-square" aria-hidden="true" style={pos(arrange.square)} />;
+  const square = !readOnly && arrange?.square && <span key="drag-square" className="table-drag-square" aria-hidden="true" style={pos(arrange.square)} />;
   return <>{arrange ? [...grabbers, ...dots, ...(square ? [square] : [])] : grabbers}</>;
 }

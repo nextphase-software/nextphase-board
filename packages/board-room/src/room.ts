@@ -230,9 +230,9 @@ export class Room {
       if (!details) throw new RoomError(404, "not_found");
       if (!page) throw new RoomError(503, "service_unavailable");
       const adapter = new Adapter();
-      const input = document ?? { schemaVersion: 18 as const, boardId: this.boardId, title: details.title, pages: [{ id: this.boardId, name: "Page 1" }], objects: [], retiredGenerations: [] };
+      const input = document ?? { schemaVersion: 19 as const, boardId: this.boardId, title: details.title, pages: [{ id: this.boardId, name: "Page 1" }], objects: [], retiredGenerations: [] };
       try {
-        if (![13, 14, 15, 16, 17, 18].includes(validate(input).schemaVersion)) throw Error();
+        if (![13, 14, 15, 16, 17, 18, 19].includes(validate(input).schemaVersion)) throw Error();
       } catch { throw new RoomError(400, "invalid_document"); }
       const board = upgrade(input);
       adapter.set(board);
@@ -271,7 +271,7 @@ export class Room {
     const legacy = meta(storage, "storage_version") === 7;
     const decoded = readBoard(this.doc, legacy);
     validate(decoded);
-    if (decoded.schemaVersion === 18) this.board = decoded;
+    if (decoded.schemaVersion === 19) this.board = decoded;
     else storage.transaction(() => {
       canonical(decoded);
       if (legacy) resetVoting(storage);
@@ -305,16 +305,18 @@ export class Room {
   // Snapshot the upgraded map at the existing revision, without a person's edit.
   private upgradeStored(decoded: DecodedBoard, legacy: boolean) {
     const version = decoded.schemaVersion;
-    if (![10, 11, 12, 13, 14, 15, 16, 17].includes(version) || legacy && version > 13) throw Error("invalid_document");
+    if (![10, 11, 12, 13, 14, 15, 16, 17, 18].includes(version) || legacy && version > 13) throw Error("invalid_document");
     this.doc.transact(() => {
       if (version < 13) {
         convertPages(this.doc, upgrade(decoded).pages);
         for (const value of this.doc.getMap<Y.Map<unknown>>("objects").values()) value.set("page", this.boardId);
       } else if (legacy && decoded.schemaVersion === 13) convertPages(this.doc, decoded.pages);
-      this.doc.getMap("board").set("schemaVersion", 18);
       for (const object of this.doc.getMap<Y.Map<unknown>>("objects").values()) {
-        if (isTable({ type: String(object.get("type")) })) object.set("mergeMap", new Y.Map());
+        if (!isTable({ type: String(object.get("type")) })) continue;
+        if (version < 18) object.set("mergeMap", new Y.Map());
+        object.set("cellStyleMap", new Y.Map());
       }
+      this.doc.getMap("board").set("schemaVersion", 19);
     });
     this.board = readLiveBoard(this.doc); validate(this.board);
   }
@@ -588,7 +590,8 @@ export class Room {
       }
       if (message?.kind !== "edit" || typeof message.requestId !== "string" || !message.requestId.length ||
         [...message.requestId].length > 100 || !Number.isSafeInteger(message.epoch) || typeof message.update !== "string" || !Number.isSafeInteger(message.restoreGeneration) || message.restoreGeneration < 0 ||
-        Object.keys(message).sort().join() !== ["kind", "epoch", "requestId", "update", "restoreGeneration"].sort().join()) {
+        Object.keys(message).sort().join() !== ["kind", "epoch", "requestId", "update", "restoreGeneration",
+          ...(Object.hasOwn(message, "tablePaste") ? ["tablePaste"] : [])].sort().join()) {
         send(connection, { kind: "refused", reason: "bad_message" }); return;
       }
       await this.edits.handle(connection, message, text);

@@ -138,7 +138,7 @@ function withTable(board: BoardV14, grid: Grid, page: string, centre: Point, pla
   const created = add(board, table.type, 0, 0, page, { columns: grid.columns, rows: grid.rows.length }).objects.at(-1)!;
   if (!isTable(created)) throw Error("Expected a new table");
   const cells = grid.rows.flatMap((row, r) => row.flatMap((text, c) =>
-    text === "" ? [] : [{ row: created.rows[r].id, column: created.columns[c].id, text }]));
+    text === "" ? [] : [{ row: created.rows[r].id, column: created.columns[c].id, text, marks: [] }]));
   return { board: placeObject(board, place({ ...created, cells }, centre)), id: created.id };
 }
 
@@ -206,18 +206,30 @@ const quote = (text: string, specials: RegExp) => specials.test(text) ? '"' + te
 const number = /^[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
 const formulaText = (text: string) => /^[=+\-@\t\r]/.test(text) && !number.test(text) ? "'" + text : text;
 
-function writeRows(table: TableKeys, separator: Separator, write: (text: string) => string) {
-  return table.rows.map(row => table.columns.map(column => write(cellText(table, { row: row.id, column: column.id }))).join(separator));
+function tableGrid(table: TableKeys): string[][] {
+  return table.rows.map(row => table.columns.map(column => cellText(table, { row: row.id, column: column.id })));
+}
+function writeRows(rows: string[][], separator: Separator, write: (text: string) => string) {
+  return rows.map(row => row.map(write).join(separator));
+}
+export function gridTsv(rows: string[][]) {
+  return writeRows(rows, "\t", text => quote(text, /[\t\r\n"]/)).join("\n");
 }
 
 export function tableTsv(table: TableKeys) {
-  return writeRows(table, "\t", text => quote(text, /[\t\r\n"]/)).join("\n");
+  return gridTsv(tableGrid(table));
 }
 
 export const csvField = (text: string) => quote(formulaText(text), /[,\r\n"]/);
 
 export function tableCsvBody(table: TableKeys) {
-  return writeRows(table, ",", csvField).join("\r\n") + "\r\n";
+  return csvBody(tableGrid(table));
+}
+function csvBody(rows: string[][]) {
+  return writeRows(rows, ",", csvField).join("\r\n") + "\r\n";
+}
+export function gridCsv(rows: string[][]) {
+  return "\uFEFF" + csvBody(rows);
 }
 
 export function tableCsv(table: TableKeys) {

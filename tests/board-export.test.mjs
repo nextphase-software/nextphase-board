@@ -492,6 +492,22 @@ test("X6-U11 opening gates and exact keys in local and hosted board views", asyn
   assert.equal(shortcut(), 0);
   assert.equal(shortcut({ ctrlKey: true, metaKey: false }), 1);
   h.close();
+  const outcomes = [];
+  const partial = (result) => h.current.openShortcut(() => { outcomes.push(result); return result; });
+  assert.equal(partial("handled"), true);
+  h.render(); assert.equal(h.current.dialog.choices, undefined);
+  assert.equal(partial("blocked"), true);
+  h.render(); assert.equal(h.current.dialog.choices, undefined);
+  h.props.busy = true; h.render();
+  assert.equal(partial("handled"), false);
+  h.props.busy = false; h.props.hosted = viewer; h.render();
+  assert.equal(partial("handled"), true);
+  assert.equal(h.notices.at(-1), r.exportReason({ hosted: true, role: "viewer" }));
+  h.props.hosted = undefined; h.render();
+  assert.equal(partial("fall-through"), true);
+  h.render(); assert(h.current.dialog.choices);
+  assert.deepEqual(outcomes, ["handled", "blocked", "fall-through"]);
+  h.close();
 });
 
 test("X6-U12 dialog markup, modal mounting, Tab and Return, Escape and native close", async (t) => {

@@ -15,7 +15,7 @@ import type { Drag } from "../gesture";
 
 import { connectorLayout, labelEditorBox, type ConnectorLayout } from "../connectors";
 
-import { growTable, TABLE_LEVEL, layoutTable, type TableLayout, type TableSelection } from "../table";
+import { growTable, TABLE_LEVEL, layoutTable, type MeasureCell, type TableLayout, type TableSelection } from "../table";
 import type { TableDraft } from "../table";
 
 const CORNERS: Corner[] = ["nw", "ne", "sw", "se"];
@@ -76,12 +76,12 @@ function lineCount(object: Item, text = object.text ?? ""): number {
   return lines;
 }
 
-function measureCell(text: string, width: number, fontSize: number) {
+const measureCell: MeasureCell = Object.assign((text: string, width: number, fontSize: number) => {
   const measurement = new Konva.Text({ ...TEXT_LAYOUT, fontSize, width, text });
   const lines = Math.max(1, measurement.textArr.length);
   measurement.destroy();
   return lines;
-}
+}, { run: measure });
 
 const lineTexts = (lines: RunLine[]) => lines.map(line => line.pieces.map(piece => piece.text).join(""));
 

@@ -2,6 +2,22 @@
 import type { ItemV12 as Item } from "nextphase-board-rules/document.ts";
 import { hasText } from "nextphase-board-rules/objects/registry.ts";
 import { FLAGS, remap, segments } from "nextphase-board-rules/marks.ts";
+import { cellColor, type layoutCellText } from "../table-format";
+import { lineOffset } from "../text-runs";
+import { cellLineHeight } from "../table";
+
+export function CellFormatPreview({ layout, zoom, width }: { layout: ReturnType<typeof layoutCellText>; zoom: number; width: number }) {
+  const height = cellLineHeight(layout.size) * zoom;
+  return <div className="table-format-preview" aria-hidden="true">
+    {layout.lines.map((line, index) => <div key={index} style={{ top: index * height,
+      left: lineOffset(layout.align, width, line.width) * zoom }}>
+      {line.pieces.map((piece, i) => <span key={i} dir={piece.direction} style={{ left: piece.x * zoom, color: cellColor(piece.style.color),
+        fontWeight: piece.style.bold ? 700 : undefined, textDecoration: piece.style.strike ? "line-through" : undefined }}>{piece.text}</span>)}
+    </div>)}
+    {layout.links.map((link, i) => <span key={i} className="table-preview-link" style={{ left: link.x * zoom,
+      top: link.line * height + (layout.size + 2) * zoom, width: link.width * zoom }} />)}
+  </div>;
+}
 
 export function FormatPreview({ item, text }: { item: Item; text: string }) {
   if (!hasText(item)) return null;

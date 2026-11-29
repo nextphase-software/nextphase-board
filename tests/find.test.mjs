@@ -231,7 +231,7 @@ test('F1-U14 canvas fit keys require physical shifted digits, canvas focus and i
   const make=new Function('state',`with(state){${js};return sceneKeyDown;}`);
   const calls=[],canvas={},state={tableSelection:undefined,composing:false,inline:false,textEditing:false,busy:false,drag:{current:null},tidy:{open:false},
     find:{zoomToFit:()=>calls.push('all'),zoomToSelection:()=>calls.push('selection')},voting:null,readOnly:true,
-    drawingKey:()=>null,isDrawingTool:()=>false,toolForKey:()=>null,tool:'Select'};
+    tableKeys:()=>false,drawingKey:()=>null,isDrawingTool:()=>false,toolForKey:()=>null,tool:'Select'};
   const event=patch=>({key:'!',code:'Digit1',target:canvas,currentTarget:canvas,shiftKey:true,ctrlKey:false,metaKey:false,altKey:false,nativeEvent:{isComposing:false},preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;},...patch});
   for(const code of ['Digit1','Digit2']){const e=event({code});make(state)(e);assert(e.prevented&&e.stopped);}
   assert.deepEqual(calls,['all','selection']);calls.length=0;

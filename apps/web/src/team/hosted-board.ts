@@ -18,6 +18,7 @@ import { socketOrigin } from "./config";
 import type { TeamLink } from "./links";
 import { chooseFollow, fitFollow, isPresenceRefusal, presenceToSend, SHOW_CURSORS_KEY, type Presence, type PresenceInput } from "./presence";
 import type { View } from "../view";
+import { CELL_LIMIT_REFUSED } from "../table-cell-clipboard";
 import { attemptOutcome, isSpecialClose, renewalDelay, retryDelay, saveState, words,
   changeCounts, countChanges, dismissNotice, emptyLossRecord, isOutstanding, lossNotices, updateLossRecord,
   type AttemptEvent, type NoticeReason, type Outcome } from "./notices";
@@ -222,6 +223,11 @@ export class HostedBoard {
     if (link.kind === "board") { this.boardId = link.board; this.commentDrafts = notificationDrafts(this.boardId); }
   }
   get canEdit() { return !this.history.previewing && !this.history.locked && !this.history.rejoining && this.snapshot.connected && !this.session?.recovering && this.snapshot.role !== "viewer" && !this.ended; }
+  private get trackedRequests() {
+    const requests = this.session?.requests;
+    return requests && new Map([...requests].filter(([, request]) => !request.tablePaste || request.state !== "refused" ||
+      ["epoch_changed", "role_too_low", "restore_changed"].includes(request.reason ?? "")));
+  }
   get counts() { return changeCounts(this.session?.requests.values() ?? [], this.losses.losses.values()); }
   get notices() { return lossNotices(this.losses); }
   get endingCount() {
@@ -242,7 +248,7 @@ export class HostedBoard {
   private publish(change: Partial<HostedSnapshot> = {}) {
     if (this.stopped) return;
     if (this.session) {
-      this.losses = updateLossRecord(this.losses, this.session.requests, undefined, this.recoveringIds);
+      this.losses = updateLossRecord(this.losses, this.trackedRequests!, undefined, this.recoveringIds);
     }
     this.snapshot = { ...this.snapshot, ...change,
       toastId: this.snapshot.toastId + (change.toast === undefined ? 0 : 1) };
@@ -432,6 +438,11 @@ export class HostedBoard {
     if (event.kind === "refused" && isPresenceRefusal({ reason: event.reason, requestId: event.requestId })) return;
     if (event.kind === "joined") this.joined(session);
     else if (event.kind === "refused") {
+      const request = typeof event.requestId === "string" ? session.requests.get(event.requestId) : undefined;
+      if (request?.tablePaste && !["epoch_changed", "role_too_low", "restore_changed"].includes(String(event.reason))) {
+        this.publish({ board: session.board });
+        return;
+      }
       this.spotlight.clear();this.clearPresence();
       const arrival = typeof event.requestId === "string" && session.requests.get(event.requestId)?.arrivalOf;
       if (arrival) {
@@ -456,8 +467,31 @@ export class HostedBoard {
     if (!this.canEdit || !this.session || JSON.stringify(board) === JSON.stringify(this.session.board)) return false;
     return this.deliberate(() => this.session!.edit(board, group, movedPages, page, tableHint, arrivalOf));
   }
-  inverse(direction: "undo" | "redo") {
+  pasteCells(...args: Parameters<BoardSession<string>["pasteCells"]>) {
+    if (!this.canEdit || !this.session) return Promise.resolve("role_too_low");
+    return this.session.pasteCells(...args);
+  }
+  inverse(direction: "undo" | "redo", current?: () => boolean) {
     if (!this.canEdit || !this.session) return;
+    const session = this.session;
+    const next = session.history.nextPaste(direction);
+    const guarded = session.guardedInverse(direction);
+    if (guarded && next) {
+      void guarded.then(reason => {
+        if (this.session !== session) return;
+        if (reason) {
+          if (reason === "table_order_limit") this.toast(CELL_LIMIT_REFUSED);
+          else if (reason === "message_too_large" || reason === "document_too_large") this.toast(words.refusedEdit("message_too_large"));
+          else if (!["board_restored", "access_changed"].includes(reason))
+            this.toast(direction === "undo" ? words.undoChanged : words.redoChanged);
+        } else if (!current || current()) {
+          this.historyPage = next.step.page;
+          this.historyTable = next.guard.table;
+          this.publish({ board: session.board });
+        }
+      });
+      return;
+    }
     const result = this.deliberate(() => {
       const result = this.session![direction]();
       const history = this.session!.requests.has(result) ? this.session!.history : undefined;
@@ -473,7 +507,7 @@ export class HostedBoard {
   private deliberate(run: () => string): boolean | string {
     const result = run();
     if (!this.session!.requests.has(result)) return result;
-    this.losses = updateLossRecord(this.losses, this.session!.requests, result);
+    this.losses = updateLossRecord(this.losses, this.trackedRequests!, result);
     this.publish({ board: this.session!.board });
     return true;
   }

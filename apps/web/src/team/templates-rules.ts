@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { validate, validText, type BoardV14 } from "nextphase-board-rules/document.ts";
-import { hasEnds, hasRectangle, isTable } from "nextphase-board-rules/objects/registry.ts";
+import { upgrade, validate, validText, type BoardV14, type TableItemV18 } from "nextphase-board-rules/document.ts";
+import { compareCells, hasEnds, hasRectangle, isTable, objectKeys, table, validTable } from "nextphase-board-rules/objects/registry.ts";
 import { buildSnapshot, type Snapshot } from "../clipboard.ts";
 import { connectorLayout } from "../connectors.ts";
 
@@ -44,15 +44,25 @@ function containsNul(value: unknown): boolean {
 }
 export function legacyTemplateObjects(objects: unknown): unknown {
   if (!Array.isArray(objects)) return objects;
-  return objects.map(object => object && typeof object === "object" && !Array.isArray(object) &&
-    isTable(object) && !Object.hasOwn(object, "merges") ? { ...object, merges: [] } : object);
+  return objects.map(object => {
+    if (!object || typeof object !== "object" || Array.isArray(object) || !isTable(object) ||
+        Object.hasOwn(object, "cellStyles") ||
+        Array.isArray(object.cells) && object.cells.some((cell: unknown) => !!cell && typeof cell === "object" && Object.hasOwn(cell, "marks"))) return object;
+    const stored = { ...object, ...(Object.hasOwn(object, "merges") ? {} : { merges: [] }) };
+    const keys = objectKeys(table.type, 18).filter(key => !["generation", "order", "page"].includes(key));
+    if (Object.keys(stored).length !== keys.length || !keys.every(key => Object.hasOwn(stored, key)) || !validTable(stored))
+      throw Error("Invalid template");
+    const { cells } = stored as TableItemV18;
+    return { ...stored, cells: cells.map(cell => ({ ...cell, marks: [] })).sort(compareCells(stored as TableItemV18)), cellStyles: [] };
+  });
 }
 export function templateBoard(objects: unknown, read = false): BoardV14 {
   if (!Array.isArray(objects) || objects.length < 1 || objects.length > 250 || containsNul(objects) || objects.some(o =>
     !o || typeof o !== "object" || Array.isArray(o) || "generation" in o || "order" in o || "page" in o)) throw Error("Invalid template");
   const boardId = crypto.randomUUID();
-  const board = validate({ schemaVersion: 18, boardId, pages: [{ id: boardId, name: "Page 1" }], title: "Template", retiredGenerations: [],
-    objects: objects.map((o, order) => ({ ...o, page: boardId, order, generation: crypto.randomUUID() })) }) as BoardV14;
+  const items = (read ? legacyTemplateObjects(objects) : objects) as typeof objects;
+  const board = upgrade(validate({ schemaVersion: 19, boardId, pages: [{ id: boardId, name: "Page 1" }], title: "Template", retiredGenerations: [],
+    objects: items.map((o, order) => ({ ...o, page: boardId, order, generation: crypto.randomUUID() })) }));
   if (!read && contentBytes(objects) > TEMPLATE_BYTES) throw Error("This is too large for a template. Select fewer objects.");
   return board;
 }

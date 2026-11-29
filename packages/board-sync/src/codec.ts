@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as Y from "yjs";
 import { compareKeys, validOrderKey } from "./order-keys.ts";
-import type { Board, BoardV10, BoardV13, BoardV18, StoredItemV15, ItemV10, MindNodeItem, ItemV13, StoredItemV14, StoredItemV16, TableItem, TableItemV14 } from "nextphase-board-rules/document.ts";
+import type { Board, BoardV10, BoardV13, BoardV18, BoardV19, StoredItemV15, ItemV10, MindNodeItem, ItemV13, StoredItemV14, StoredItemV16, TableItem, TableItemV14, TableItemV18 } from "nextphase-board-rules/document.ts";
 import { linkAddress } from "nextphase-board-rules/text-link.ts";
-import { hasEnds, hasRectangle, hasText, objectType, isTable, TABLE_ID, type TableMerge } from "nextphase-board-rules/objects/registry.ts";
+import { cellMarkOf, validCellMarks, type CellMark } from "nextphase-board-rules/marks.ts";
+import { hasEnds, hasRectangle, hasText, objectType, isTable, TABLE_ID, validCellStyle, cellStyleValues, type CellContent, type CellStyle, type TableMerge } from "nextphase-board-rules/objects/registry.ts";
 
 import { TEXT_SIZES } from "nextphase-board-rules/styles.ts";
 
@@ -11,7 +12,7 @@ type WithoutPage<T> = T extends unknown ? Omit<T, "page"> : never;
 type StoredBoard<V extends number, Items> = Omit<Board, "objects" | "pages" | "schemaVersion"> & { schemaVersion: V; objects: Items[] };
 export type DecodedBoard = BoardV10 | StoredBoard<11, WithoutPage<ItemV10 | MindNodeItem>> | StoredBoard<12, WithoutPage<ItemV13>> | BoardV13 |
   (StoredBoard<14, StoredItemV14> & { pages: BoardV18["pages"] }) | (StoredBoard<15, StoredItemV15> & { pages: BoardV18["pages"] }) |
-  (StoredBoard<16 | 17, StoredItemV16> & { pages: BoardV18["pages"] }) | BoardV18;
+  (StoredBoard<16 | 17, StoredItemV16> & { pages: BoardV18["pages"] }) | BoardV18 | BoardV19;
 
 function exact(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value) || value instanceof Y.AbstractType ||
@@ -42,8 +43,33 @@ function axisEntries<K extends "width" | "height">(value: unknown, size: K) {
     return { id, order, units };
   }).sort((a, b) => compareKeys(a.order, b.order) || compareKeys(a.id, b.id));
 }
-function readTable(value: Y.Map<unknown>, id: string, common: string[], version: number): TableItem | TableItemV14 {
-  const keys = [...common, "place", "tableStyle", "columnMap", "rowMap", "cells", ...(version >= 18 ? ["mergeMap"] : [])];
+export function readCellText(value: unknown, styled: boolean): CellContent {
+  if (!(value instanceof Y.Text)) return invalid();
+  const marks: CellMark[] = [];
+  let end = 0, text = "";
+  for (const part of value.toDelta() as { insert?: unknown; attributes?: unknown }[]) {
+    if (typeof part.insert !== "string" || !styled && part.attributes) return invalid();
+    const start = end;
+    end += [...part.insert].length;
+    text += part.insert;
+    if (part.attributes !== undefined) {
+      const attributes = exact(part.attributes, ["bold", "strike", "color", "link"]);
+      if (Object.getPrototypeOf(attributes) !== Object.prototype) return invalid();
+      if (Object.keys(attributes).length) {
+        const mark = { start, end, ...attributes };
+        if (!validCellMarks([mark], end)) return invalid();
+        const next = cellMarkOf(mark), previous = marks.at(-1);
+        if (previous?.end === start && previous.bold === next.bold && previous.strike === next.strike &&
+            previous.color === next.color && previous.link === next.link) previous.end = end;
+        else marks.push(next);
+      }
+    }
+  }
+  return { text, marks };
+}
+function readTable(value: Y.Map<unknown>, id: string, common: string[], version: number): TableItem | TableItemV18 | TableItemV14 {
+  const keys = [...common, "place", "tableStyle", "columnMap", "rowMap", "cells", ...(version >= 18 ? ["mergeMap"] : []),
+    ...(version >= 19 ? ["cellStyleMap"] : [])];
   const table = map(value, keys);
   if (table.size !== keys.length) return invalid();
   const place = exact(table.get("place"), ["x", "y"]), style = exact(table.get("tableStyle"), ["textSize"]);
@@ -52,12 +78,15 @@ function readTable(value: Y.Map<unknown>, id: string, common: string[], version:
       !TEXT_SIZES.some(s => s.name === style.textSize)) return invalid();
   const columns = axisEntries(table.get("columnMap"), "width").map(({id, units}) => ({id, width: units}));
   const rows = axisEntries(table.get("rowMap"), "height").map(({id, units}) => ({id, height: units}));
-  const cells = new Map<string, string>();
+  const cells = new Map<string, CellContent>();
   for (const [key, text] of tableMap(table.get("cells"), key => !!sharedCell(key))) {
-    if (!(text instanceof Y.Text) || text.toDelta().some((part: { attributes?: unknown; insert?: unknown }) =>
-      part.attributes || typeof part.insert !== "string")) return invalid();
-    const content = text.toString();
-    if (content) cells.set(key, content);
+    const content = readCellText(text, version >= 19);
+    if (content.text) cells.set(key, content);
+  }
+  const styles = new Map<string, CellStyle>();
+  if (version >= 19) for (const [key, value] of tableMap(table.get("cellStyleMap"), key => !!sharedCell(key))) {
+    if (!validCellStyle(value)) return invalid();
+    styles.set(key, { ...sharedCell(key)!, ...cellStyleValues(value) });
   }
   const merges: TableMerge[] = [];
   if (version >= 18) {
@@ -73,14 +102,16 @@ function readTable(value: Y.Map<unknown>, id: string, common: string[], version:
       ? Number(live(b)) - Number(live(a)) || compareKeys(a.row + ":" + a.column, b.row + ":" + b.column)
       : rowOrder.get(a.row)! - rowOrder.get(b.row)! || columnOrder.get(a.column)! - columnOrder.get(b.column)!);
   }
+  const grid = rows.flatMap(({ id: row }) => columns.map(({ id: column }) => ({ row, column, key: row + ":" + column })));
   return { id, ...Object.fromEntries(common.map(key => [key, table.get(key)])), ...place, ...style, columns, rows,
-    cells: rows.flatMap(({id: row}) => columns.flatMap(({id: column}) => {
-      const text = cells.get(row + ":" + column);
-      return text ? [{ row, column, text }] : [];
-    })),
+    cells: grid.flatMap(({ row, column, key }) => {
+      const content = cells.get(key);
+      return content ? [{ row, column, text: content.text, ...(version >= 19 ? { marks: content.marks } : {}) }] : [];
+    }),
     ...(version >= 18 ? { merges } : {}),
+    ...(version >= 19 ? { cellStyles: grid.flatMap(({ key }) => styles.has(key) ? [styles.get(key)!] : []) } : {}),
     width: columns.reduce((sum, c) => sum + c.width, 0), height: rows.reduce((sum, r) => sum + r.height, 0),
-  } as TableItem | TableItemV14;
+  } as TableItem | TableItemV18 | TableItemV14;
 }
 
 // Check the complete mapping before projecting it. Silently discarding an
@@ -91,7 +122,7 @@ export function readBoard(doc: Y.Doc, legacy = false): DecodedBoard {
   }
   const board = map(doc.getMap("board"), ["schemaVersion", "boardId", "title", "pageMap", "pages"]);
   const version = board.get("schemaVersion");
-  if (typeof version !== "number" || ![10, 11, 12, 13, 14, 15, 16, 17, 18].includes(version)) return invalid();
+  if (typeof version !== "number" || ![10, 11, 12, 13, 14, 15, 16, 17, 18, 19].includes(version)) return invalid();
   const paged = version >= 13;
   if (!paged && (board.has("pages") || board.has("pageMap"))) return invalid();
   if (!legacy && board.has("pages") || legacy && (version > 13 ||
@@ -174,8 +205,8 @@ export function readBoard(doc: Y.Doc, legacy = false): DecodedBoard {
   } as DecodedBoard;
 }
 
-export function readLiveBoard(doc: Y.Doc): BoardV18 {
+export function readLiveBoard(doc: Y.Doc): BoardV19 {
   const board = readBoard(doc);
-  if (board.schemaVersion !== 18) return invalid();
+  if (board.schemaVersion !== 19) return invalid();
   return board;
 }

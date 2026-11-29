@@ -112,14 +112,14 @@ async function change(s: Subjects, c: Client, mutate: (t: TableItem) => TableIte
 function fork(doc: Y.Doc) { const next = new Y.Doc(); Y.applyUpdate(next, Y.encodeStateAsUpdate(doc)); docs.add(next); return next; }
 
 check(425, "create and import bounded schema-14 tables and read legacy schema 13", async s => {
-  assert.equal((await exported(await create())).schemaVersion, 18);
+  assert.equal((await exported(await create())).schemaVersion, 19);
   const b = seed(s, 3, 4), t = tableAt(b);
   const served = await exported(await create(b));
-  assert.equal(served.schemaVersion, 18);
+  assert.equal(served.schemaVersion, 19);
   assert.deepEqual(tableAt(served), t);
   const { boardId, pages, title, retiredGenerations } = b;
   const legacy = { schemaVersion: 13, boardId, title, pages, objects: [], retiredGenerations };
-  assert.equal((await exported(await create(legacy))).schemaVersion, 18);
+  assert.equal((await exported(await create(legacy))).schemaVersion, 19);
   const refuses = async (document: unknown) => {
     const r = await request(`/workspaces/${fixture.workspace}/boards`, "owner", "POST", { title, document });
     assert.equal(r.status, 400);
@@ -319,7 +319,7 @@ check(429, "stored room upgrades and history and backup restores retain tables a
     const versions = await ok(versionRoot(id)), receipts = await driver.rows(id, "receipts");
     await driver.control({ board: id, roomSQL }); await driver.wake(id);
     const live = await exported(id);
-    assert.equal(live.schemaVersion, 18); assert.deepEqual(live, s.rules.upgrade(legacy));
+    assert.equal(live.schemaVersion, 19); assert.deepEqual(live, s.rules.upgrade(legacy));
     const c = await join(s, id, "owner");
     assert(!c.doc.getMap("board").has("pages")); assert(c.doc.getMap("board").get("pageMap") instanceof Y.Map);
     if (storage === 8 && schemaVersion === 13) {
@@ -350,7 +350,7 @@ check(429, "stored room upgrades and history and backup restores retain tables a
   const bytes = new TextEncoder().encode(s.rules.canonical(legacy));
   await driver.control({ board: oldBoard, roomSQL: [{ sql: "DELETE FROM version_chunks WHERE version_id=?", bindings: [oldVersion.id] },
     { sql: `INSERT INTO version_chunks VALUES (?,0,x'${Buffer.from(bytes).toString("hex")}')`, bindings: [oldVersion.id] }] });
-  await restore(oldBoard, oldVersion.id); assert.equal((await exported(oldBoard)).schemaVersion, 18);
+  await restore(oldBoard, oldVersion.id); assert.equal((await exported(oldBoard)).schemaVersion, 19);
 });
 
 check(430, "saving and inserting a team template twice remaps all table IDs", async s => {
@@ -468,7 +468,7 @@ check(480, "merge and split updates, malformed results, schema create and import
     }, 201)).import;
     const imported = await ok(workspace + "/boards", "owner", "POST", { title: "Table check", document, import: stage }, 201);
     const served = await exported(imported.id);
-    assert.equal(served.schemaVersion, 18);
+    assert.equal(served.schemaVersion, 19);
     assert.deepEqual(tableAt(served), s.rules.upgrade(document).objects[0]);
   }
 
@@ -480,7 +480,8 @@ check(480, "merge and split updates, malformed results, schema create and import
   assert.equal(rejected.status, 400);
   assert.equal((await rejected.json() as any).error.reason, "bad_request");
   const { generation: _lg, page: _lp, order: _lo, ...legacyObject } = historical.objects[0];
-  const old = await ok(templates, "owner", "POST", template([{ ...legacyObject, merges: [] }], "Legacy table"), 201);
+  const { generation: _ug, page: _up, order: _uo, ...adoptedObject } = s.rules.upgrade(historical).objects[0];
+  const old = await ok(templates, "owner", "POST", template([adoptedObject], "Legacy table"), 201);
   const json = JSON.stringify([legacyObject]), byteCount = Buffer.byteLength(json);
   const sql = await fetch(context.helperUrl + "/sql", { method: "POST", body: JSON.stringify({
     sql: `UPDATE nextphase_board.templates SET objects=$legacy$${json}$legacy$::jsonb, content_bytes=${byteCount} WHERE id='${old.id}'`,
@@ -594,7 +595,8 @@ check(481, "real sessions keep concurrent moves and inserts, refuse invalid span
   assert.deepEqual(upgraded, s.rules.upgrade(legacy));
   const client = await join(s, board, "owner");
   assert.equal((map(client.doc, tableAt(upgraded)).get("mergeMap") as Y.Map<unknown>).size, 0);
-  assert.equal(Y.decodeUpdate(Y.encodeStateAsUpdate(client.doc, Y.encodeStateVector(doc))).structs.length, 2);
+  assert.equal((map(client.doc, tableAt(upgraded)).get("cellStyleMap") as Y.Map<unknown>).size, 0);
+  assert.equal(Y.decodeUpdate(Y.encodeStateAsUpdate(client.doc, Y.encodeStateVector(doc))).structs.length, 3);
   assert.equal((await driver.rows(board, "edits")).length, 0);
   await client.peer.close(); peers.delete(client.peer);
   assert.equal((await ok(path)).versions.length, 1);
@@ -605,10 +607,294 @@ check(481, "real sessions keep concurrent moves and inserts, refuse invalid span
   await editor.peer.close(); peers.delete(editor.peer);
   const versions = await waitTable(() => ok(path), value => value.versions.length === 2);
   const current = (await ok(path + "/" + versions.versions[0].id)).document;
-  assert.equal(current.schemaVersion, 18);
+  assert.equal(current.schemaVersion, 19);
   assert.equal(current.objects[0].merges.length, 1);
   await ok(path + "/" + old.id + "/restore", "owner", "POST",
     { requestId: rowId(), expectedRevision: versions.head.revision, expectedGeneration: versions.head.generation });
   assert.deepEqual(await exported(board), upgraded);
   assert.equal((await ok(path + "/" + old.id)).document.schemaVersion, 17);
+});
+
+async function guardedSession(s: Subjects, board: string, who: string) {
+  const frames: string[] = [];
+  let peer!: Peer, hold = false;
+  const session = await s.sync.BoardSession.join({
+    clock: { now: Date.now, after(ms, action) { const timer = setTimeout(action, ms); return () => clearTimeout(timer); } },
+    ticket: () => ok(`/boards/${board}/join-tickets`, who, "POST", undefined, 201),
+    open: async ticket => {
+      peer = await driver.connect(`/boards/${board}/join?ticket=${ticket.ticket}`);
+      peers.add(peer);
+      const current = peer;
+      return {
+        send(frame) { frames.push(frame); },
+        close() { void current.close(); },
+        listen(handlers) {
+          current.listen({ ...handlers, message(frame) {
+            if (hold && JSON.parse(frame).kind === "saved") { hold = false; return; }
+            handlers.message(frame);
+          } });
+        },
+      };
+    },
+  });
+  return { session, frames, current: () => peer, loseReceipt: () => { hold = true; },
+    async frame() { return waitTable(() => frames.shift(), value => typeof value === "string") as Promise<string>; },
+    close: () => session.close(),
+  };
+}
+
+check(482, "guarded paste admits the exact frame, preserves peer writes and replays a receipt", async s => {
+  const id = await create(seed(s)), a = await guardedSession(s, id, "owner"), b = await guardedSession(s, id, "editor");
+  const base = tableAt(a.session.board), destination = cell(base, 1, 1), peerCell = cell(base, 0, 1);
+  const plan = (board: BoardV14) => {
+    const before = tableAt(board);
+    const after = s.table.setCell(before, destination, "Pasted", [{ start: 0, end: 6, bold: true }]);
+    return { before, after, addresses: [destination] };
+  };
+  async function savePeer(value: string, at = peerCell) {
+    const doc = b.session.board;
+    const request = b.session.edit(setTable(doc, s.table.setCell(tableAt(doc), at, value)));
+    b.current().send(await b.frame());
+    await waitTable(() => b.session.requests.get(request)?.state, state => state === "saved");
+  }
+  try {
+    const pending = a.session.pasteCells(plan), frame = await a.frame(), parsed = JSON.parse(frame);
+    assert.equal(s.table.cellText(tableAt(a.session.board), destination), "");
+    assert.equal(a.session.history.past.length, 0);
+    assert.equal(a.session.edit(a.session.board), "edit_pending");
+    await savePeer("Disjoint peer");
+    a.loseReceipt();
+    a.current().send(frame);
+    await waitTable(() => driver.rows(id, "edits"), rows => rows.length === 2);
+    await savePeer("Later peer");
+    // Replay binds the original BoardSession frame after another peer edit.
+    const replay = await join(s, id, "owner");
+    replay.peer.send(frame);
+    const saved = await replay.peer.next("saved");
+    assert.equal(saved.requestId, parsed.requestId);
+    replay.peer.send(frame + " ");
+    assert.equal((await replay.peer.next("refused")).reason, "request_id_reused");
+    assert.equal((await driver.rows(id, "edits")).length, 3);
+    assert.equal(s.table.cellText(tableAt(await exported(id)), peerCell), "Later peer");
+    // The size gate refuses before reading the request ID. Keep that refusal off the author transport.
+    replay.peer.send(frame.padEnd(1_048_577, " "));
+    const oversized = await replay.peer.next("refused");
+    assert.equal(oversized.reason, "message_too_large");
+    assert.equal(oversized.requestId, undefined);
+    assert.equal((await driver.rows(id, "edits")).length, 3);
+    a.session.interrupt();
+    assert.equal(a.session.requests.get(parsed.requestId)?.state, "waiting");
+    await a.session.reconnect();
+    const resent = await a.frame();
+    assert.equal(resent, frame);
+    a.current().send(resent);
+    assert.equal(await pending, "");
+    assert.equal(a.session.requests.get(parsed.requestId)?.state, "saved");
+    assert.equal(a.session.history.past.length, 1);
+    assert.equal(s.table.cellText(tableAt(a.session.board), peerCell), "Later peer");
+    assert.equal(await a.session.pasteCells(plan), "paste_no_change");
+    assert.equal(a.frames.length, 0);
+
+    const undo = a.session.guardedInverse("undo")!;
+    a.current().send(await a.frame());
+    assert.equal(await undo, "");
+    assert.equal(s.table.cellText(tableAt(a.session.board), destination), "");
+    assert.equal(s.table.cellText(tableAt(a.session.board), peerCell), "Later peer");
+    const redo = a.session.guardedInverse("redo")!;
+    a.current().send(await a.frame());
+    assert.equal(await redo, "");
+    assert.equal(s.table.cellText(tableAt(a.session.board), destination), "Pasted");
+
+    const tooMany = (board: BoardV14) => {
+      const before = tableAt(board);
+      const long = `https://example.com/${"a".repeat(1800)}`;
+      const after = s.table.setCell(before, destination, "x".repeat(400), Array.from({ length: 400 }, (_, index) =>
+        ({ start: index, end: index + 1, link: long + index, ...(index % 2 ? { strike: true as const } : {}) })));
+      return { before, after, addresses: [destination] };
+    };
+    const requests = a.session.requests.size, writes = (await driver.rows(id, "edits")).length;
+    assert.equal(await a.session.pasteCells(tooMany), "message_too_large");
+    assert.equal(a.session.requests.size, requests);
+    assert.equal(a.frames.length, 0);
+    assert.equal((await driver.rows(id, "edits")).length, writes);
+
+    const same = tableAt(a.session.board), noChange = s.adapter.guardForPaste(same, same, [destination]);
+    noChange.beforeIdentity = noChange.afterIdentity = await s.undo.pasteIdentity(a.session.doc, noChange);
+    const emptyUpdate = new Y.Doc();
+    docs.add(emptyUpdate);
+    replay.peer.send({ ...parsed, requestId: rowId(), update: s.sync.encode(Y.encodeStateAsUpdate(emptyUpdate)), tablePaste: noChange });
+    assert.equal((await replay.peer.next("refused")).reason, "paste_no_change");
+    assert.equal((await driver.rows(id, "edits")).length, writes);
+
+    const atLimit = a.session.pasteCells(board => {
+      const before = tableAt(board);
+      return { before, after: s.table.setCell(before, destination, "Fits"), addresses: [destination] };
+    });
+    const capped = await a.frame();
+    a.current().send(capped.padEnd(1_048_576, " "));
+    assert.equal(await atLimit, "");
+    assert.equal(s.table.cellText(tableAt(await exported(id)), destination), "Fits");
+  } finally { a.close(); b.close(); }
+});
+
+test("S482 refuses competing content, same-value rewrites, stale axes and undeclared writes", async () => {
+  const s = await subjects();
+  const response = await fetch(context.helperUrl + "/removal-fixture", { method: "POST", body: "{}" });
+  assert.equal(response.status, 200);
+  fixture = await response.json() as typeof fixture;
+  for (const changeKind of ["text", "same value", "axis order", "merge", "unrelated field"]) {
+    const id = await create(seed(s, 3, 3)), a = await guardedSession(s, id, "owner"), b = await join(s, id, "editor");
+    try {
+      const before = tableAt(a.session.board), at = cell(before);
+      const completion = a.session.pasteCells(board => {
+        const before = tableAt(board);
+        return { before, after: s.table.setCell(before, at, "Candidate"), addresses: [at] };
+      });
+      let wire = await a.frame();
+      if (changeKind === "unrelated field") {
+        const frame = JSON.parse(wire), peer = fork(b.doc), base = Y.encodeStateVector(peer);
+        peer.getMap("board").set("title", "Unrelated board title");
+        frame.update = s.sync.encode(Y.mergeUpdates([s.sync.decode(frame.update), Y.encodeStateAsUpdate(peer, base)]));
+        wire = JSON.stringify(frame);
+      } else if (changeKind === "same value") {
+        const base = Y.encodeStateVector(b.doc), texts = map(b.doc, before).get("cells") as Y.Map<Y.Text>;
+        b.doc.transact(() => {
+          const shared = texts.get(s.table.cellKey(at))!;
+          shared.delete(0, shared.length); shared.insert(0, "Keep me");
+        });
+        await send(s, b, Y.encodeStateAsUpdate(b.doc, base));
+      } else if (changeKind === "axis order") {
+        await change(s, b, table => s.table.moveAxis(table, "row", [table.rows[0].id], 3),
+          { table: before.id, axis: "row", moved: [before.rows[0].id] });
+      } else if (changeKind === "merge") {
+        await change(s, b, table => s.table.mergeRange(table, span(table, 0, 0, 0, 1)));
+      } else await change(s, b, table => s.table.setCell(table, at, "Peer text"));
+      const count = (await driver.rows(id, "edits")).length, prior = await exported(id);
+      a.current().send(wire);
+      assert.equal(await completion, changeKind === "unrelated field" ? "invalid_update" : "changed_by_others");
+      assert.equal((await driver.rows(id, "edits")).length, count);
+      assert.deepEqual(await exported(id), prior);
+      assert.equal(a.session.history.past.length, 0);
+    } finally { a.close(); }
+  }
+});
+
+check(483, "guarded history keeps a growing paste on its original stack when a peer changes a suffix", async s => {
+  for (const kind of ["size", "styled blank"] as const) {
+    const id = await create(seed(s)), a = await guardedSession(s, id, "owner"), b = await guardedSession(s, id, "editor");
+    const row = rowId(), column = rowId(), at = { row, column };
+    try {
+      const forward = a.session.pasteCells(board => {
+        const before = tableAt(board);
+        return { before, after: s.table.setCell(s.table.insertAxis(s.table.insertAxis(before, "row", row), "column", column),
+          at, "New"), addresses: [at] };
+      });
+      a.current().send(await a.frame());
+      assert.equal(await forward, "");
+      await waitTable(() => tableAt(b.session.board).rows.length, rows => rows === 3);
+      const board = b.session.board, table = tableAt(board);
+      const version = kind === "size" ? s.table.resizeAxis(table, "column", column, 208)
+        : { ...table, cellStyles: [{ row, column: table.columns[0].id, fill: "violet" as const }] };
+      const request = b.session.edit(setTable(board, version));
+      b.current().send(await b.frame());
+      await waitTable(() => b.session.requests.get(request)?.state, state => state === "saved");
+      await waitTable(() => s.rules.canonical(a.session.board), value => value === s.rules.canonical(b.session.board));
+      const revision = a.session.revision, before = s.rules.canonical(a.session.board);
+      assert.equal(await a.session.guardedInverse("undo"), "changed_by_others");
+      assert.equal(a.session.history.past.length, 1);
+      assert.equal(a.session.history.future.length, 0);
+      assert.equal(a.session.revision, revision);
+      assert.equal(s.rules.canonical(await exported(id)), before);
+      assert.equal(a.frames.length, 0);
+    } finally { a.close(); b.close(); }
+  }
+});
+
+check(482, "guarded paste and Redo refuse terminal order keys before sending or changing history", async s => {
+  const id = await create(seed(s)), author = await guardedSession(s, id, "owner"), peer = await join(s, id, "editor");
+  const table = tableAt(author.session.board), selection = cell(table, 1, 1), row = rowId();
+  const grow = (id: string) => (board: BoardV14) => {
+    const before = tableAt(board), at = { row: id, column: selection.column };
+    return { before, after: s.table.setCell(s.table.insertAxis(before, "row", id), at, "Added"), addresses: [at] };
+  };
+  try {
+    const forward = author.session.pasteCells(grow(row));
+    author.current().send(await author.frame());
+    assert.equal(await forward, "");
+    const undo = author.session.guardedInverse("undo")!;
+    author.current().send(await author.frame());
+    assert.equal(await undo, "");
+    for (let i = 0; i < 2; i++) Y.applyUpdate(peer.doc, s.sync.decode((await peer.peer.next("update")).update));
+    const vector = Y.encodeStateVector(peer.doc);
+    const rows = map(peer.doc, table).get("rowMap") as Y.Map<Y.Map<unknown>>;
+    rows.get(table.rows.at(-1)!.id)!.set("order", "z".repeat(64));
+    await send(s, peer, Y.encodeStateAsUpdate(peer.doc, vector));
+    await waitTable(() => (map(author.session.doc, table).get("rowMap") as typeof rows)
+      .get(table.rows.at(-1)!.id)?.get("order"), value => value === "z".repeat(64));
+    const before = s.rules.canonical(author.session.board), history = author.session.history.future.at(-1);
+    const selected = { ...selection }, requests = author.session.requests.size;
+    const edits = (await driver.rows(id, "edits")).length;
+    assert.equal(await author.session.pasteCells(grow(rowId()), author.session.board.pages[0].id, () => selected.row === selection.row), "table_order_limit");
+    assert.equal(await author.session.guardedInverse("redo"), "table_order_limit");
+    assert.equal(author.frames.length, 0);
+    assert.equal(author.session.requests.size, requests);
+    assert.equal(author.session.history.future.at(-1), history);
+    assert.deepEqual(selected, selection);
+    assert.equal(s.rules.canonical(author.session.board), before);
+    assert.equal((await driver.rows(id, "edits")).length, edits);
+  } finally { author.close(); }
+});
+
+check(484, "schema 18 history deduplicates adoption and schema 19 room and template writes keep marks and styled blanks", async s => {
+  const board = await create(), draft = declared17(board), { objects: [oldTable] } = draft;
+  const merge = { row: oldTable.rows[0].id, column: oldTable.columns[0].id, rows: 1, columns: 2 };
+  const legacy = { ...draft, schemaVersion: 18 as const, objects: [{ ...oldTable, merges: [merge] }] };
+  const oldDoc = stored17(draft);
+  docs.add(oldDoc);
+  oldDoc.getMap("board").set("schemaVersion", 18);
+  oldDoc.getMap<Y.Map<unknown>>("objects").get(legacy.objects[0].id)!
+    .set("mergeMap", new Y.Map([[s.table.cellKey(merge), { rows: 1, columns: 2 }]]));
+  const path = `/boards/${board}/versions`, old = (await ok(path)).versions[0];
+  const json = Buffer.from(s.rules.canonical(legacy)), yjs = Buffer.from(Y.encodeStateAsUpdate(oldDoc));
+  const digest = Buffer.from(await crypto.subtle.digest("SHA-256", json)).toString("hex");
+  await driver.control({ board, roomSQL: [
+    { sql: "DELETE FROM snapshot_chunks" },
+    { sql: `INSERT INTO snapshot_chunks VALUES (0,'json',0,x'${json.toString("hex")}')` },
+    { sql: `INSERT INTO snapshot_chunks VALUES (0,'yjs',0,x'${yjs.toString("hex")}')` },
+    { sql: "DELETE FROM version_chunks WHERE version_id=?", bindings: [old.id] },
+    { sql: `INSERT INTO version_chunks VALUES (?,0,x'${json.toString("hex")}')`, bindings: [old.id] },
+    { sql: "UPDATE meta SET value=? WHERE key='history_capture_sha256'", bindings: [digest] },
+    { sql: "UPDATE meta SET value=? WHERE key='history_capture_bytes'", bindings: [json.length] },
+    { sql: "INSERT INTO identifiers VALUES (?,?,0)", bindings: [oldTable.id, oldTable.generation] },
+  ] });
+  await driver.wake(board);
+  assert.deepEqual(await exported(board), s.rules.upgrade(legacy));
+  const c = await join(s, board, "owner");
+  await c.peer.close(); peers.delete(c.peer);
+  assert.equal((await ok(path)).versions.length, 1);
+  assert.deepEqual((await ok(path + "/" + old.id)).document, legacy);
+  const editor = await join(s, board, "editor");
+  await change(s, editor, table => s.table.setCell(table, merge, table.cells[0].text,
+    [{ start: 0, end: 6, bold: true, link: "https://example.com/" }]));
+  await editor.peer.close(); peers.delete(editor.peer);
+  const version = await waitTable(() => ok(path), value => value.versions.length === 2);
+  assert.equal((await ok(path + "/" + version.versions[0].id)).document.schemaVersion, 19);
+  const live = await exported(board), table = tableAt(live), blank = { ...cell(table, 1, 0), fill: "blue" as const };
+  const formatted = setTable(live, { ...table, cellStyles: [blank] });
+  const { writeBoardFile, readBoardBundle } = await import("../../apps/web/src/board-file.ts");
+  const file = new Blob([await writeBoardFile(formatted)]);
+  const bundle = await readBoardBundle(file);
+  assert.equal(bundle.fileVersion, 3);
+  assert.equal(bundle.board.schemaVersion, 19);
+  const imported = await create(bundle.board);
+  assert.deepEqual(tableAt(await exported(imported)), tableAt(formatted));
+  const { generation: _g, page: _p, order: _o, ...object } = tableAt(formatted);
+  const templatePath = `/workspaces/${fixture.workspace}/templates`;
+  const saved = await ok(templatePath, "owner", "POST", { name: "Styled table", description: "", sourceBoard: imported, objects: [object] }, 201);
+  const through = (await ok(templatePath + "/" + saved.id)).objects[0];
+  assert.deepEqual(through.cells, object.cells);
+  assert.deepEqual(through.cellStyles, [blank]);
+  assert.equal((await request(templatePath, "owner", "POST", {
+    name: "Invalid style", description: "", sourceBoard: imported, objects: [{ ...object, cellStyles: [{ ...blank, align: "left" }] }],
+  })).status, 400);
 });

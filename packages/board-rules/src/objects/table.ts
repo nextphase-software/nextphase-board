@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { TEXT_SIZES, type Style } from "../styles.ts";
+import { COLORS, TEXT_SIZES, type Style } from "../styles.ts";
 
 export const MAX_COLUMNS = 20, MAX_ROWS = 50, MAX_CELL_TEXT = 1000, MAX_BOARD_CELLS = 5000;
 export const MIN_TABLE_SIZE = 64, MAX_TABLE_SIZE = 1000, COLUMN_WIDTH = 192, ROW_HEIGHT = 64;
@@ -9,24 +9,54 @@ export type TableMerge = CellAddress & { rows: number; columns: number };
 export type CellRange = { from: CellAddress; to: CellAddress };
 export type TableBounds = { top: number; left: number; bottom: number; right: number };
 export type TableRefusal = "invalid" | "notRun" | "edge" | "merge" | "limit" | "single";
-export type TableCell = CellAddress & { text: string };
+export type LegacyTableCell = CellAddress & { text: string };
+export type CellMark = { start: number; end: number; bold?: true; strike?: true; color?: Style["color"]; link?: string };
+export type CellContent = { text: string; marks: CellMark[] };
+export type TableCell = CellAddress & CellContent;
+export type CellStyleValues = { fill?: Style["color"]; size?: Style["textSize"]; align?: "center" | "right" };
+export type CellStyle = CellAddress & CellStyleValues;
 export type TableColumn = { id: string; width: number };
 export type TableRow = { id: string; height: number };
 export type TableAxis = "column" | "row";
-export type TableKeys = {
-  columns: TableColumn[]; rows: TableRow[]; cells: TableCell[]; merges: TableMerge[]; textSize: Style["textSize"];
+export type StoredTableKeys = {
+  columns: TableColumn[]; rows: TableRow[]; cells: LegacyTableCell[]; merges?: TableMerge[]; textSize: Style["textSize"];
   width: number; height: number;
 };
+export type TableKeys = Omit<StoredTableKeys, "cells" | "merges"> & { cells: TableCell[]; merges: TableMerge[]; cellStyles: CellStyle[] };
 export const cellKey = ({ row, column }: CellAddress) => row + ":" + column;
-export const cellText = (t: TableKeys, at: CellAddress) => t.cells.find(c => c.row === at.row && c.column === at.column)?.text ?? "";
+export const cellText = (t: StoredTableKeys, at: CellAddress) => t.cells.find(c => cellKey(c) === cellKey(at))?.text ?? "";
+export function cellContent(t: TableKeys, at: CellAddress): CellContent {
+  const cell = t.cells.find(c => cellKey(c) === cellKey(at));
+  return cell ? { text: cell.text, marks: cell.marks } : { text: "", marks: [] };
+}
+export const cellStyle = (t: TableKeys, at: CellAddress) => t.cellStyles.find(c => cellKey(c) === cellKey(at));
 export const validAxisSize = (size: unknown) => Number.isInteger(size) && Number(size) >= MIN_TABLE_SIZE && Number(size) <= MAX_TABLE_SIZE;
 export const axisSize = (size: number) => Math.max(MIN_TABLE_SIZE, Math.min(MAX_TABLE_SIZE, Math.round(size)));
 export const validCellText = (text: unknown): text is string => typeof text === "string" && !/[\uD800-\uDFFF]/u.test(text) && Array.from(text).length <= MAX_CELL_TEXT;
 const exact = (value: unknown, keys: string[]) => value !== null && typeof value === "object" &&
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 
+export function validCellStyle(value: unknown, address = false): value is CellStyleValues {
+  if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  const style = value as CellStyleValues;
+  const keys = Object.keys(value).filter(key => !address || key !== "row" && key !== "column");
+  return keys.length > 0 && keys.every(key => key === "fill" ? COLORS.some(c => c.name === style.fill)
+    : key === "size" ? TEXT_SIZES.some(s => s.name === style.size)
+    : key === "align" && (style.align === "center" || style.align === "right"));
+}
+export function cellStyleValues({ fill, size, align }: CellStyleValues): CellStyleValues {
+  return { ...(fill === undefined ? {} : { fill }), ...(size === undefined ? {} : { size }),
+    ...(align === undefined ? {} : { align }) };
+}
+export function compareCells(t: StoredTableKeys) {
+  const rows = new Map(t.rows.map((row, index) => [row.id, index]));
+  const columns = new Map(t.columns.map((column, index) => [column.id, index]));
+  return (a: CellAddress, b: CellAddress) => rows.get(a.row)! - rows.get(b.row)! || columns.get(a.column)! - columns.get(b.column)!;
+}
+
 export function validTable(value: unknown): boolean {
-  const t = value as TableKeys & { x: number; y: number };
+  const t = value as StoredTableKeys & Partial<Pick<TableKeys, "cellStyles">> & { x: number; y: number };
+  const styled = !!t && Object.hasOwn(t, "cellStyles");
   if (!t || !Number.isInteger(t.x) || !Number.isInteger(t.y) || !TEXT_SIZES.some(s => s.name === t.textSize) ||
       !Array.isArray(t.columns) || t.columns.length < 1 || t.columns.length > MAX_COLUMNS ||
       !Array.isArray(t.rows) || t.rows.length < 1 || t.rows.length > MAX_ROWS || !Array.isArray(t.cells)) return false;
@@ -35,12 +65,19 @@ export function validTable(value: unknown): boolean {
   const columns = new Set(t.columns.map(c => c.id)), rows = new Set(t.rows.map(r => r.id));
   if (new Set([...columns, ...rows]).size !== t.columns.length + t.rows.length ||
       t.width !== t.columns.reduce((sum, c) => sum + c.width, 0) || t.height !== t.rows.reduce((sum, r) => sum + r.height, 0)) return false;
-  if (!([...t.cells].every(c => exact(c, ["row", "column", "text"]) && rows.has(c.row) && columns.has(c.column) && validCellText(c.text) && c.text.length > 0) &&
+  const compare = compareCells(t);
+  if (!([...t.cells].every((c, i) => exact(c, styled ? ["row", "column", "text", "marks"] : ["row", "column", "text"]) &&
+      rows.has(c.row) && columns.has(c.column) && validCellText(c.text) && c.text.length > 0 &&
+      (!styled || Array.isArray((c as TableCell).marks))) &&
     new Set(t.cells.map(cellKey)).size === t.cells.length)) return false;
+  if (styled && (!Array.isArray(t.cellStyles) || ![...t.cellStyles].every((style, i) =>
+    validCellStyle(style, true) && rows.has(style.row) && columns.has(style.column) &&
+    (!i || compare(t.cellStyles![i - 1], style) < 0)))) return false;
   if (!Object.hasOwn(t, "merges")) return true;
   if (!Array.isArray(t.merges) || t.merges.length > Math.floor(t.rows.length * t.columns.length / 2)) return false;
   const occupied = new Set<string>();
   const texts = new Set(t.cells.map(cellKey));
+  const styles = new Set(t.cellStyles?.map(cellKey));
   for (const merge of t.merges) {
     if (!exact(merge, ["row", "column", "rows", "columns"]) ||
         !Number.isSafeInteger(merge.rows) || !Number.isSafeInteger(merge.columns) ||
@@ -50,7 +87,7 @@ export function validTable(value: unknown): boolean {
     for (let row = b.top; row <= b.bottom; row++) {
       for (let column = b.left; column <= b.right; column++) {
         const key = cellKey(cellAt(t, row, column)!);
-        if (occupied.has(key) || (row !== b.top || column !== b.left) && texts.has(key)) return false;
+        if (occupied.has(key) || (row !== b.top || column !== b.left) && (texts.has(key) || styles.has(key))) return false;
         occupied.add(key);
       }
     }
@@ -58,16 +95,15 @@ export function validTable(value: unknown): boolean {
   return true;
 }
 
-export function canonicalTable(t: TableKeys): TableKeys {
-  const rows = new Map(t.rows.map((row, index) => [row.id, index]));
-  const columns = new Map(t.columns.map((column, index) => [column.id, index]));
+export function canonicalTable(t: StoredTableKeys & Partial<Pick<TableKeys, "cellStyles">>, markOf: (mark: CellMark) => CellMark) {
+  const compare = compareCells(t);
   return {
     columns: t.columns.map(({ id, width }) => ({ id, width })),
     rows: t.rows.map(({ id, height }) => ({ id, height })),
-    cells: t.cells.map(({ row, column, text }) => ({ row, column, text }))
-      .sort((a, b) => rows.get(a.row)! - rows.get(b.row)! || columns.get(a.column)! - columns.get(b.column)!),
-    merges: (t.merges ?? []).map(({ row, column, rows, columns }) => ({ row, column, rows, columns }))
-      .sort((a, b) => rows.get(a.row)! - rows.get(b.row)! || columns.get(a.column)! - columns.get(b.column)!),
+    cells: t.cells.map(c => ({ row: c.row, column: c.column, text: c.text,
+      ...("marks" in c ? { marks: (c as TableCell).marks.map(markOf) } : {}) })).sort(compare),
+    merges: (t.merges ?? []).map(({ row, column, rows, columns }) => ({ row, column, rows, columns })).sort(compare),
+    ...(t.cellStyles ? { cellStyles: t.cellStyles.map(s => ({ row: s.row, column: s.column, ...cellStyleValues(s) })).sort(compare) } : {}),
     textSize: t.textSize, width: t.width, height: t.height,
   };
 }
@@ -82,7 +118,7 @@ export function createTable(columns = 2, rows = 2, id: () => string = () => cryp
   return {
     columns: Array.from({ length: columns }, () => ({ id: id(), width: COLUMN_WIDTH })),
     rows: Array.from({ length: rows }, () => ({ id: id(), height: ROW_HEIGHT })),
-    cells: [], merges: [], textSize: "medium", width: columns * COLUMN_WIDTH, height: rows * ROW_HEIGHT,
+    cells: [], merges: [], cellStyles: [], textSize: "medium", width: columns * COLUMN_WIDTH, height: rows * ROW_HEIGHT,
   };
 }
 
@@ -95,7 +131,7 @@ function axisSpan(t: TableKeys, merge: TableMerge, axis: TableAxis) {
   return { first, end: first + (axis === "row" ? merge.rows : merge.columns) };
 }
 
-function mergeBounds(t: TableKeys, merge: TableMerge): TableBounds {
+function mergeBounds(t: StoredTableKeys, merge: TableMerge): TableBounds {
   const { row: top, column: left } = cellIndex(t, merge);
   return { top, left, bottom: top + merge.rows - 1, right: left + merge.columns - 1 };
 }
@@ -104,7 +140,7 @@ function contains(b: TableBounds, row: number, column: number) {
   return b.top <= row && row <= b.bottom && b.left <= column && column <= b.right;
 }
 
-export function mergeOf(t: TableKeys, cell: CellAddress): TableMerge | undefined {
+export function mergeOf(t: StoredTableKeys, cell: CellAddress): TableMerge | undefined {
   const { row, column } = cellIndex(t, cell);
   if (row < 0 || column < 0) return;
   return (t.merges ?? []).find(merge => contains(mergeBounds(t, merge), row, column));
@@ -152,7 +188,8 @@ export function mergeRange<T extends TableKeys>(t: T, range: CellRange): T {
   };
   const merges = t.merges.filter(merge => !inside(merge));
   merges.push({ ...anchor, rows: b.bottom - b.top + 1, columns: b.right - b.left + 1 });
-  return { ...t, merges, cells: t.cells.filter(cell => !inside(cell) || cellKey(cell) === cellKey(anchor)) };
+  const keep = (cell: CellAddress) => !inside(cell) || cellKey(cell) === cellKey(anchor);
+  return { ...t, merges, cells: t.cells.filter(keep), cellStyles: t.cellStyles.filter(keep) };
 }
 
 export function splitMerge<T extends TableKeys>(t: T, anchor: CellAddress): T {
@@ -192,7 +229,12 @@ function moveRun<Entry extends { id: string }>(entries: Entry[], ids: string[], 
 
 export function moveAxis<T extends TableKeys>(t: T, axis: TableAxis, ids: string[], toIndex: number): T {
   if (canMove(t, axis, ids, toIndex)) return t;
-  return axis === "row" ? { ...t, rows: moveRun(t.rows, ids, toIndex) } : { ...t, columns: moveRun(t.columns, ids, toIndex) };
+  const moved = axis === "row" ? { ...t, rows: moveRun(t.rows, ids, toIndex) } : { ...t, columns: moveRun(t.columns, ids, toIndex) };
+  return { ...moved, cellStyles: [...moved.cellStyles].sort(compareCells(moved)) };
+}
+export function orderTableEntries<T extends TableKeys>(t: T): T {
+  const compare = compareCells(t);
+  return { ...t, cells: [...t.cells].sort(compare), cellStyles: [...t.cellStyles].sort(compare) };
 }
 
 export function canDuplicate(t: TableKeys, axis: TableAxis, ids: string[]): TableRefusal | null {
@@ -222,8 +264,8 @@ export function duplicateAxis<T extends TableKeys>(t: T, axis: TableAxis, ids: s
   const duplicateCells = <Cell extends CellAddress>(cells: Cell[]) => [
     ...cells, ...cells.filter(cell => copied.has(cell[axis])).map(cell => ({ ...cell, [axis]: copied.get(cell[axis])! })),
   ];
-  return sizeTable({ ...t, ...(axis === "row" ? { rows: duplicateEntries(t.rows) } : { columns: duplicateEntries(t.columns) }),
-    cells: duplicateCells(t.cells), merges: duplicateCells(t.merges) });
+  return orderTableEntries(sizeTable({ ...t, ...(axis === "row" ? { rows: duplicateEntries(t.rows) } : { columns: duplicateEntries(t.columns) }),
+    cells: duplicateCells(t.cells), merges: duplicateCells(t.merges), cellStyles: duplicateCells(t.cellStyles) }));
 }
 
 export function insertAxis<T extends TableKeys>(t: T, axis: TableAxis, id: string,
@@ -253,6 +295,7 @@ export function deleteAxis<T extends TableKeys>(t: T, axis: TableAxis, id: strin
   const entries = axisEntries(t, axis), index = entries.findIndex(entry => entry.id === id);
   if (entries.length === 1 || index < 0) return t;
   const cells = t.cells.filter(cell => cell[axis] !== id);
+  const cellStyles = t.cellStyles.filter(cell => cell[axis] !== id);
   const count = axis === "row" ? "rows" : "columns";
   const merges = t.merges.flatMap(merge => {
     const span = axisSpan(t, merge, axis);
@@ -262,8 +305,8 @@ export function deleteAxis<T extends TableKeys>(t: T, axis: TableAxis, id: strin
     if (span.first === index) next[axis] = entries[index + 1].id;
     return next.rows * next.columns > 1 ? [next] : [];
   });
-  return sizeTable(axis === "row" ? { ...t, cells, merges, rows: t.rows.filter(r => r.id !== id) }
-    : { ...t, cells, merges, columns: t.columns.filter(c => c.id !== id) });
+  return sizeTable(axis === "row" ? { ...t, cells, merges, cellStyles, rows: t.rows.filter(r => r.id !== id) }
+    : { ...t, cells, merges, cellStyles, columns: t.columns.filter(c => c.id !== id) });
 }
 
 export function resizeAxis<T extends TableKeys>(t: T, axis: TableAxis, id: string, size: number): T {
@@ -276,21 +319,24 @@ export function scaleTable<T extends TableKeys>(t: T, scaleX: number, scaleY: nu
     rows: t.rows.map(r => ({ ...r, height: axisSize(r.height * scaleY) })) });
 }
 
-export function setCell<T extends TableKeys>(t: T, at: CellAddress, text: string): T {
-  if (!validCellText(text) || !t.rows.some(r => r.id === at.row) || !t.columns.some(c => c.id === at.column) || cellText(t, at) === text) return t;
+export function setCell<T extends TableKeys>(t: T, at: CellAddress, text: string, marks?: CellMark[]): T {
+  if (!validCellText(text) || !t.rows.some(r => r.id === at.row) || !t.columns.some(c => c.id === at.column)) return t;
+  const before = cellContent(t, at);
+  if (!Array.isArray(marks)) marks = before.text === text ? before.marks : [];
+  if (before.text === text && JSON.stringify(before.marks) === JSON.stringify(marks)) return t;
   const merge = mergeOf(t, at);
   if (text && merge && cellKey(at) !== cellKey(merge)) return t;
   const cells = t.cells.filter(c => cellKey(c) !== cellKey(at));
-  if (text) cells.push({ row: at.row, column: at.column, text });
-  return { ...t, cells };
+  if (text) cells.push({ row: at.row, column: at.column, text, marks: marks.map(mark => ({ ...mark })) });
+  return { ...t, cells: cells.sort(compareCells(t)) };
 }
 
-export function cellAt(t: TableKeys, row: number, column: number): CellAddress | undefined {
+export function cellAt(t: StoredTableKeys, row: number, column: number): CellAddress | undefined {
   const r = t.rows[row], c = t.columns[column];
   return r && c ? { row: r.id, column: c.id } : undefined;
 }
 
-export function cellIndex(t: TableKeys, at: CellAddress) {
+export function cellIndex(t: StoredTableKeys, at: CellAddress) {
   return { row: t.rows.findIndex(r => r.id === at.row), column: t.columns.findIndex(c => c.id === at.column) };
 }
 
@@ -319,20 +365,22 @@ export function neighbourCell(t: TableKeys, at: CellAddress, arrow: string): Cel
   return candidate && anchorOf(t, candidate);
 }
 
-export function remapTable<T extends TableKeys>(t: T, id: () => string = () => crypto.randomUUID()): T {
+export function remapTable<T extends StoredTableKeys>(t: T, id: () => string = () => crypto.randomUUID()): T {
   const rows = new Map(t.rows.map(r => [r.id, id()]));
   const columns = new Map(t.columns.map(c => [c.id, id()]));
+  const address = ({ row, column }: CellAddress) => ({ row: rows.get(row)!, column: columns.get(column)! });
   return { ...t, columns: t.columns.map(c => ({ ...c, id: columns.get(c.id)! })),
     rows: t.rows.map(r => ({ ...r, id: rows.get(r.id)! })),
-    cells: t.cells.map(c => ({ row: rows.get(c.row)!, column: columns.get(c.column)!, text: c.text })),
-    merges: t.merges.map(({ row, column, ...span }) => ({ row: rows.get(row)!, column: columns.get(column)!, ...span })) };
+    cells: t.cells.map(c => ({ ...c, ...address(c), ...("marks" in c ? { marks: (c as TableCell).marks.map(mark => ({ ...mark })) } : {}) })),
+    ...("cellStyles" in t ? { cellStyles: (t as T & Pick<TableKeys, "cellStyles">).cellStyles.map(s => ({ ...s, ...address(s) })) } : {}),
+    ...(t.merges ? { merges: t.merges.map(m => ({ ...m, ...address(m) })) } : {}) };
 }
 
 export const table = {
   voting: true, type: "table", label: "Table", tool: "Table", validFrom: 14, body: "table-body",
   points: false, text: false, ends: false, container: false, richText: false, kinds: [],
   extraKeys: [] as readonly string[],
-  savedKeys: ["id", "generation", "type", "page", "columns", "rows", "cells", "merges", "textSize", "group", "section", "x", "y", "width", "height", "order"],
+  savedKeys: ["id", "generation", "type", "page", "columns", "rows", "cells", "merges", "cellStyles", "textSize", "group", "section", "x", "y", "width", "height", "order"],
   validExtras: validTable, sizeRange: { min: 64, max: 50_000, minWidth: 64 }, shapePaint: false, growsWithText: false, draws: false, previewRadius: 12,
   labelPrefix: (_o: object) => "table", contextLabel: (_o: object) => "Table",
 } as const;

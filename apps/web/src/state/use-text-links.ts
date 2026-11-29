@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { count, type BoardV17 as Board } from "nextphase-board-rules/document.ts";
 import { codePointOffset, type TextSelection } from "nextphase-board-rules/marks.ts";
 import { linkAddress, linkAt, setLink, touchesLink } from "nextphase-board-rules/text-link.ts";
-import { hasText, objectKind, objectType } from "nextphase-board-rules/objects/registry.ts";
+import { cellKey, hasText, isTable, objectKind, objectType } from "nextphase-board-rules/objects/registry.ts";
 import { clipboardRefused, pageLink } from "../page-links";
 import {
   blockingSurfaceOpen, cardPlace, copyObjectLabel, isLinkShortcut, isMac, isPlainPasteKey, linkButton, linkLabel, linkTooltip,
@@ -14,12 +14,13 @@ import type { HostedBoard } from "../team/hosted-board";
 import type { ResolvedItem as Item } from "../geometry";
 import type { View } from "../view";
 import type { LinkSpan, RunLine } from "../text-runs";
+import type { TableEntry, TableSelection } from "../table";
 
 type Range = { start: number; end: number };
-type Target = Range & { id: string };
-type Bar = Target & { text: string; value: string; refused: boolean };
+type Target = Range & { id: string; cell?: string };
+type Bar = Target & { text: string; value: string; refused: boolean; revision?: number };
 type Hover = { key: string; hit: LinkHit };
-type Followed = Pick<LinkPress, "id" | "run"> & { at: number; repeated: boolean };
+type Followed = Pick<LinkPress, "id" | "run" | "cell"> & { at: number; repeated: boolean };
 type Timer = ReturnType<typeof setTimeout>;
 
 type TextLinksInput = {
@@ -33,6 +34,8 @@ type TextLinksInput = {
   selected: Set<string>;
   select: (id: string) => void;
   textSelection: TextSelection | null;
+  tableSelection?: TableSelection;
+  tableEntry?: TableEntry;
   inline: boolean;
   edit: (target?: Item) => void;
   editor: RefObject<HTMLTextAreaElement | null>;
@@ -53,8 +56,8 @@ type TextLinksInput = {
   setMessage: (message: string) => void;
 };
 
-const sameRun = (a: Pick<LinkPress, "id" | "run">, b: Pick<LinkPress, "id" | "run">) =>
-  a.id === b.id && a.run.start === b.run.start && a.run.end === b.run.end;
+const sameRun = (a: Pick<LinkPress, "id" | "run" | "cell">, b: Pick<LinkPress, "id" | "run" | "cell">) =>
+  a.id === b.id && a.run.start === b.run.start && a.run.end === b.run.end && JSON.stringify(a.cell) === JSON.stringify(b.cell);
 
 export function useTextLinks(input: TextLinksInput) {
   const { board, model, selected, objects, objectLayouts, pages, view, inline, editor, readOnly, busy, composing, tidyOpen } = input;
@@ -68,12 +71,21 @@ export function useTextLinks(input: TextLinksInput) {
   const chosen = board.objects.filter(o => selected.has(o.id));
   const selectedObject = chosen.length === 1 ? chosen[0] : undefined;
   const rich = selectedObject && hasText(selectedObject) && objectType(selectedObject.type).richText ? selectedObject : undefined;
-  const length = rich ? count(rich.text) : 0;
-  const range = inline ? input.textSelection?.id === rich?.id ? input.textSelection : null : { start: 0, end: length };
-  const button = linkButton({ selectionReason: input.selectionReason, objects: chosen, editing: inline,
+  const draft = inline && input.tableEntry?.draft && input.tableSelection?.id === input.tableEntry.draft.cell.id ? input.tableEntry.draft : undefined;
+  const content = draft ?? rich;
+  const cell = draft ? cellKey(draft.cell) : undefined;
+  const targetId = draft?.cell.id ?? rich?.id;
+  const length = content ? count(content.text) : 0;
+  const range = draft ? input.tableEntry?.range.current : inline ? input.textSelection?.id === rich?.id ? input.textSelection : null : { start: 0, end: length };
+  const objectButton = linkButton({ selectionReason: input.selectionReason, objects: chosen, editing: inline,
     marks: rich?.marks ?? [], length, start: range?.start ?? 0, end: range?.end ?? 0 });
-  if (pending.current && (!inline || rich?.id !== pending.current.id)) pending.current = null;
-  const open = bar && inline && !readOnly && bar.id === rich?.id && bar.text === rich.text ? bar : null;
+  const cellRun = draft && range && linkAt(draft.marks, length, range.start, range.end);
+  const cellReason = input.selectionReason || (readOnly || composing || busy ? "Finish the current action first."
+    : !length ? LINK_WORDS.empty : !range || range.start === range.end && !cellRun ? LINK_WORDS.caret : "");
+  const button = draft ? { disabled: !!cellReason, reason: cellReason, own: !!cellReason, pressed: !!cellRun } : objectButton;
+  if (pending.current && !pending.current.cell && (!inline || rich?.id !== pending.current.id)) pending.current = null;
+  const open = bar && inline && !readOnly && bar.id === targetId && bar.cell === cell && bar.text === content?.text &&
+    (!cell || bar.revision === input.tableEntry?.surfaceRevision.current) ? bar : null;
   if (bar && !open) closeBar();
 
   const key = JSON.stringify([board.boardId, pages.id, view.x, view.y, view.z, [...selected].sort(), inline]);
@@ -81,6 +93,11 @@ export function useTextLinks(input: TextLinksInput) {
   function validHover(candidate: Hover) {
     if (!hoverAllowed || candidate.key !== key) return false;
     const { id, run, href } = candidate.hit;
+    if (candidate.hit.cell) {
+      const box = candidate.hit.box;
+      const found = linkUnder(objects, objectLayouts, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, view.z);
+      return !!found && sameRun(candidate.hit, found) && found.href === href;
+    }
     const object = objects.find(o => o.id === id);
     const layout = objectLayouts.get(id);
     if (!object || !hasText(object) || !layout) return false;
@@ -146,7 +163,7 @@ export function useTextLinks(input: TextLinksInput) {
     if (!target) return;
     handoff.current = null;
     const field = editor.current;
-    if (inline && !readOnly && field && rich?.id === target.id) {
+    if (inline && !readOnly && field && targetId === target.id && target.cell === cell) {
       field.focus();
       field.setSelectionRange(toUnits(field.value, target.start), toUnits(field.value, target.end));
     } else input.scene.current?.focus();
@@ -159,20 +176,22 @@ export function useTextLinks(input: TextLinksInput) {
   }
   function openBar(target: Target) {
     const object = model.current.objects.find(o => o.id === target.id);
-    if (!object || !hasText(object) || readOnly) return false;
-    const run = linkAt(object.marks, count(object.text), target.start, target.end);
+    const value = target.cell && target.cell === cell ? input.tableEntry?.current.current : object && hasText(object) ? object : undefined;
+    if (!value || readOnly || composing) return false;
+    const run = linkAt(value.marks, count(value.text), target.start, target.end);
     const range = target.start === target.end ? run : target;
     if (!range) return false;
     const field = editor.current;
     if (target.start === target.end && field) {
       field.setSelectionRange(toUnits(field.value, range.start), toUnits(field.value, range.end));
     }
-    setBar({ id: target.id, start: range.start, end: range.end, text: object.text, value: run?.href ?? "", refused: false });
+    setBar({ ...target, start: range.start, end: range.end, text: value.text, value: run?.href ?? "", refused: false,
+      ...(target.cell ? { revision: input.tableEntry?.surfaceRevision.current } : {}) });
     return true;
   }
   function activateLink() {
-    if (button.disabled || !rich || !range) return false;
-    const target = { id: rich.id, start: range.start, end: range.end };
+    if (button.disabled || !targetId || !range) return false;
+    const target = { id: targetId, cell, start: range.start, end: range.end };
     if (inline) return openBar(target);
     pending.current = target;
     input.edit();
@@ -182,6 +201,12 @@ export function useTextLinks(input: TextLinksInput) {
 
   function changeLink(target: Target, text: string, href: string | null) {
     if (readOnly || composing) return false;
+    if (target.cell) {
+      const draft = input.tableEntry?.current.current;
+      if (!draft || draft.cell.id !== target.id || cellKey(draft.cell) !== target.cell || draft.text !== text) return false;
+      input.tableEntry!.setDraft({ ...draft, marks: setLink(draft.marks, text, target.start, target.end, href) });
+      return true;
+    }
     const object = model.current.objects.find(o => o.id === target.id);
     if (!object || !hasText(object) || !objectType(object.type).richText || object.text !== text) return false;
     const marks = setLink(object.marks, text, target.start, target.end, href);
@@ -190,9 +215,9 @@ export function useTextLinks(input: TextLinksInput) {
     return true;
   }
   let barModel: LinkBarModel | null = null;
-  if (open && rich) {
+  if (open && content) {
     const address = linkAddress(open.value);
-    const canRemove = touchesLink(rich.marks, length, open.start, open.end);
+    const canRemove = touchesLink(content.marks, length, open.start, open.end);
     const apply = () => { if (address.ok) { changeLink(open, open.text, address.href); closeBar(); } };
     barModel = { value: open.value, refused: open.refused, canApply: address.ok, canRemove, left: 0,
       change: value => setBar({ ...open, value, refused: false }),
@@ -210,14 +235,14 @@ export function useTextLinks(input: TextLinksInput) {
     paste(event) {
       const plain = plainPaste.current;
       plainPaste.current = false;
-      if (plain || !inline || readOnly || busy || composing || input.selectionReason || !rich || event.clipboardData?.files.length) return false;
+      if (plain || !inline || readOnly || busy || composing || input.selectionReason || !targetId || event.clipboardData?.files.length) return false;
       const field = editor.current;
       if (!field || field.selectionStart === field.selectionEnd) return false;
       const raw = event.clipboardData?.getData("text/plain") ?? "";
       if (input.ownCopy(raw)) return false;
       const href = pastedLink(raw);
       if (!href) return false;
-      return changeLink({ id: rich.id, start: codePointOffset(field.value, field.selectionStart),
+      return changeLink({ id: targetId, cell, start: codePointOffset(field.value, field.selectionStart),
         end: codePointOffset(field.value, field.selectionEnd) }, field.value, href);
     },
     keepsEditing(next) { return next instanceof Element && !!next.closest(".link-bar"); },
@@ -265,16 +290,19 @@ export function useTextLinks(input: TextLinksInput) {
     leave,
     press(point) {
       const found = !inline && hit(point);
-      return found ? { board: model.current.boardId, page: pages.id, id: found.id, run: found.run, href: found.href, address: location.href } : undefined;
+      return found ? { board: model.current.boardId, page: pages.id, id: found.id, run: found.run, href: found.href, address: location.href, cell: found.cell } : undefined;
     },
     follow(press, point) {
       if (inline || composing || model.current.boardId !== press.board || pages.id !== press.page || location.href !== press.address) return false;
       const found = hit(point);
       if (!found || !sameRun(found, press) || found.href !== press.href) return false;
       const current = model.current.objects.find(o => o.id === press.id && o.page === pages.id);
-      if (!current || !hasText(current)) return false;
-      const run = linkAt(current.marks, count(current.text), found.box.start, found.box.start + 1);
-      if (!run || run.href !== press.href || run.start !== press.run.start || run.end !== press.run.end) return false;
+      if (!current) return false;
+      if (!found.cell) {
+        if (!hasText(current)) return false;
+        const run = linkAt(current.marks, count(current.text), found.box.start, found.box.start + 1);
+        if (!run || run.href !== press.href || run.start !== press.run.start || run.end !== press.run.end) return false;
+      }
       const address = linkAddress(press.href);
       if (!address.ok) return false;
       const target = sameBoardLink(address.href, press.address, input.hosted?.boardId);
@@ -282,7 +310,7 @@ export function useTextLinks(input: TextLinksInput) {
         if (target.object === undefined && target.page === pages.id) return false;
         pages.openLink(target.page, target.object, "click");
       } else window.open(address.href, "_blank", "noopener,noreferrer");
-      followed.current = { id: press.id, run: press.run, at: performance.now(), repeated: false };
+      followed.current = { id: press.id, run: press.run, at: performance.now(), repeated: false, cell: found.cell };
       return true;
     },
     repeats(press) {
@@ -312,6 +340,11 @@ export function useTextLinks(input: TextLinksInput) {
       edit() {
         if (readOnly || tidyOpen || input.commandReason) return;
         const target = objects.find(o => o.id === hit.id);
+        if (target && hit.cell && isTable(target)) {
+          pending.current = { id: target.id, cell: cellKey(hit.cell), ...hit.run };
+          input.tableEntry?.openCell.current(target, hit.cell);
+          return;
+        }
         if (!target || !hasText(target)) return;
         const run = linkAt(target.marks, count(target.text), hit.run.start, hit.run.end);
         if (!run || run.href !== hit.href || run.start !== hit.run.start || run.end !== hit.run.end) return;
@@ -331,7 +364,7 @@ export function useTextLinks(input: TextLinksInput) {
       const target = pending.current;
       pending.current = null;
       const field = editor.current;
-      if (!accepted || !target || !field || rich?.id !== target.id) return;
+      if (!accepted || !target || !field || targetId !== target.id || target.cell !== cell) return;
       field.setSelectionRange(toUnits(field.value, target.start), toUnits(field.value, target.end));
       openBar(target);
     } };

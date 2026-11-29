@@ -30,7 +30,7 @@ const batch = (m, b, items, hosted = false, at = anchor(b)) =>
 const measure = text => text.split("\n").length;
 function fill(t, rows) {
   return { ...t, cells: rows.flatMap((line, r) => line.flatMap((text, c) =>
-    text === "" ? [] : [{ row: t.rows[r].id, column: t.columns[c].id, text }])) };
+    text === "" ? [] : [{ row: t.rows[r].id, column: t.columns[c].id, text, marks: [] }])) };
 }
 const otherPage = (b) => ({ ...b, pages: [...b.pages, { id: crypto.randomUUID(), name: "Later" }] });
 const matrix = (t) => t.rows.map(r => t.columns.map(c => t.cells.find(cell => cell.row === r.id && cell.column === c.id)?.text ?? ""));
@@ -273,6 +273,7 @@ function webHarness() {
         'export { useHostedBoard } from "./state/use-hosted-board.ts";',
         'export { usePageKeys } from "./state/use-page-keys.ts";',
         'export { TableControls } from "./ui/table-controls.tsx";',
+        'export { TableFormatControls } from "./ui/table-format-controls.tsx";',
         'export { BoardPanel } from "./ui/board-panel.tsx";',
         'export { render } from "react";',
       ].join("\n"),
@@ -591,10 +592,14 @@ test("X5-U17 renders both new controls with their exact order, roles and platfor
   }));
   replaceProperty(t, navigator, "platform", "MacIntel");
   const exportTable = () => true;
-  const bar = controls({ exportTable });
+  const model = { state: { size: "medium", align: "left", hasText: false }, editing: false, cellLevel: false, key: table.id,
+    revision: 0, copyReason: "" };
+  const format = createElement(hooks.TableFormatControls, { model, visible: true, reason: "", readOnly: false });
+  const bar = controls({ exportTable, format });
   assert.match(bar, /aria-label="Add column".*aria-label="Export as CSV".*<button>Arrange/);
   assert.match(bar, /aria-label="Export as CSV"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"/);
   assert.match(bar, /class="tooltip">Export as CSV<\/span>/);
+  assert.match(bar, /<button>Arrange<\/button>.*aria-label="Fill".*aria-label="Text size".*aria-label="Bold".*aria-label="Strikethrough".*aria-label="Align"/);
   Object.defineProperty(navigator, "platform", { configurable: true, value: "Win32" });
   assert.match(controls({ exportTable }), /class="tooltip">Export as CSV<\/span>/);
   assert.doesNotMatch(controls({}), /Export as CSV/);
@@ -658,7 +663,7 @@ test("X5-U18 shares the export gate with the exact canvas shortcut and leaves bo
   h.props.hosted.canEdit = false;
   assert.equal(controls()(), false);
 
-  // The shortcut delegates to the dialog, regardless of the selection.
+  // The whole-table shortcut delegates to the dialog.
   h.props.hosted = undefined;
   let calls = 0;
   const key = (extras = {}, opened = true) => {
@@ -692,6 +697,66 @@ test("X5-U18 shares the export gate with the exact canvas shortcut and leaves bo
   assert.deepEqual(h.messages, []);
   await new Promise(resolve => setTimeout(resolve, 5));
   assert.deepEqual(revoked, Array(3).fill("blob:table"));
+
+  h.props.selected = new Set([table.id]);
+  h.props.tableSelection = { kind: "cell", id: table.id, row: table.rows[0].id, column: table.columns[0].id };
+  assert.equal(h.render().tableData.exportSelection(), "handled");
+  assert.deepEqual(new Uint8Array(await blobs.at(-1).arrayBuffer()), encoder.encode("\uFEFF\r\n"));
+  h.props.hosted = { canEdit: false, snapshot: { role: "viewer" } };
+  assert.equal(h.render().tableData.exportSelection(), "blocked");
+  assert.equal(links.length, 4);
+  assert.deepEqual(h.commits, []);
+});
+
+test("X13-W3 cell clipboard claims only native scene events with the Board type and preserves viewer Copy", async t => {
+  await csv();
+  const r = await rules(), b = r.add(await blank(), "table", 0, 0), source = fill(b.objects[0], [["A", "B"], ["C", "D"]]);
+  const board = { ...b, objects: [source] }, h = await commandHarness(board);
+  const { CELL_MIME, CELL_PACKET_REFUSED, readCellPacket } = await import("../apps/web/src/table-cell-clipboard.ts");
+  replaceProperty(t, globalThis, "Element", SyntheticElement);
+  replaceProperty(t, navigator, "platform", "MacIntel");
+  const selected = (row, column) => ({ kind: "cell", id: source.id, row: source.rows[row].id, column: source.columns[column].id });
+  h.props.selected = new Set([source.id]);
+  h.props.tableSelection = selected(0, 0);
+  const formats = new Map();
+  const copy = target => {
+    const e = event(h, { target });
+    e.clipboardData.setData = (type, value) => formats.set(type, value);
+    h.render().tableData.copyCells(e);
+    return e.prevented;
+  };
+  assert.equal(copy(new SyntheticElement(h.surface, true)), 0);
+  const key = target => {
+    const e = { target, key: "c", metaKey: true, nativeEvent: {}, prevented: 0, preventDefault() { this.prevented++; } };
+    h.hooks.usePageKeys({ ...h.props, clipboardCommand: h.render().clipboardCommand }).pageKeyDown(e);
+    return e.prevented;
+  };
+  assert.equal(key(h.surface), 0);
+  assert.equal(copy(h.surface), 1);
+  assert.equal(formats.get("text/plain"), "A");
+  assert.equal(readCellPacket(formats.get(CELL_MIME)).cells[0].text, "A");
+  const paste = (type, value, target = h.surface, handled = false) => {
+    const e = event(h, { target, handled });
+    e.clipboardData = { files: [], types: [type], getData: () => value };
+    h.render().tableData.cellPaste(e => h.fallbacks.push(e))(e);
+    return e.prevented;
+  };
+  h.props.tableSelection = selected(1, 1);
+  assert.equal(paste(CELL_MIME, formats.get(CELL_MIME), new SyntheticElement(h.surface, true)), 0);
+  assert.equal(paste(CELL_MIME, formats.get(CELL_MIME), h.surface, true), 0);
+  assert.equal(paste("text/plain", "Q"), 0);
+  assert.equal(h.fallbacks.length, 2);
+  assert.equal(paste(CELL_MIME, "{"), 1);
+  assert.equal(h.messages.at(-1), CELL_PACKET_REFUSED);
+  assert.equal(h.commits.length, 0);
+  assert.equal(paste(CELL_MIME, formats.get(CELL_MIME)), 1);
+  assert.equal(h.commits.length, 1);
+  assert.equal(matrix(h.props.model.current.objects[0])[1][1], "A");
+  h.props.hosted = { canEdit: false, snapshot: { role: "viewer" } };
+  assert.equal(copy(h.surface), 1);
+  assert.equal(paste(CELL_MIME, formats.get(CELL_MIME)), 1);
+  assert.equal(h.messages.at(-1), "Read-only: editing commands are unavailable.");
+  assert.equal(h.commits.length, 1);
 });
 
 test("X5-U19 imports spreadsheet text and CSV files from nested canvas targets while preserving field paste", async (t) => {

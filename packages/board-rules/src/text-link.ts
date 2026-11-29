@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { normalize, type Mark } from "./marks.ts";
+import { graphemeRange, normalize, type Mark } from "./marks.ts";
 
 export function linkAddress(raw: string): { ok: true; href: string } | { ok: false } {
   let text = raw.trim();
@@ -47,16 +47,7 @@ export function setLink(marks: readonly Mark[], text: string, start: number, end
   start = clamp(start, length);
   end = clamp(end, length);
   if (start >= end) return [...marks];
-  if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
-    let offset = 0;
-    for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)) {
-      const next = offset + Array.from(segment).length;
-      if (offset < start && start < next) start = offset;
-      if (offset < end && end < next) end = next;
-      if (next >= end) break;
-      offset = next;
-    }
-  }
+  ({ start, end } = graphemeRange(text, start, end));
   const changed: Mark[] = [];
   for (const mark of marks) {
     if (mark.start >= end || mark.end <= start) {

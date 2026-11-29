@@ -45,7 +45,7 @@ unit(1, "selection and whole board use Copy snapshots with normalized sections a
 });
 unit(2, "both validators wrap document 10 and preserve stored objects", async () => {
   const r = await rules(), s = await server(), value = objects(fixture()), before = structuredClone(value);
-  assert.equal(r.templateBoard(value).schemaVersion, 18); validate(r.templateBoard(value));
+  assert.equal(r.templateBoard(value).schemaVersion, 19); validate(r.templateBoard(value));
   assert.deepEqual(s.templateObjects(value).objects, value); assert.deepEqual(value, before);
   assert.equal(s.templateObjects(value).objectCount, value.length);
 });
@@ -162,7 +162,7 @@ test("0011-W3 template save and Add remap anchors and a mixed catalogue upgrades
   const value = s.templateObjects(snapshot.objects).objects;
   const old = response(legacyTableObjects()), saved = response(value), ordinary = response();
   const oldObject = old.objects[0], normalized = r.legacyTemplateObjects([null, 42, oldObject, value[0], ordinary.objects[0]]);
-  assert.deepEqual(normalized[2], { ...oldObject, merges: [] });
+  assert.deepEqual(normalized[2], { ...oldObject, merges: [], cellStyles: [] });
   assert.equal(normalized[3], value[0]);
   assert.equal(normalized[4], ordinary.objects[0]);
   assert.equal(r.legacyTemplateObjects(null), null);
@@ -202,7 +202,7 @@ test("0011-W3 legacy template at the stored byte cap lists and previews but stri
   }
   assert.equal(r.contentBytes(value), target);
   const { templates: [read] } = r.parseTemplates({ templates: [response(value)], limit: 25, canSave: true });
-  assert.equal(r.contentBytes(read.objects), target + 12);
+  assert.equal(r.contentBytes(read.objects), target + Buffer.byteLength(',"merges":[],"cellStyles":[]'));
   assert.deepEqual(r.templateBoard(read.objects, true).objects[0].merges, []);
   assert.throws(() => r.templateBoard(read.objects), /This is too large for a template/);
   assert.throws(() => s.templateObjects(read.objects), e => e.status === 413 && e.message === "template_too_large");

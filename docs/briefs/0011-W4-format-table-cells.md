@@ -1,0 +1,106 @@
+BRIEF VERSION: 0011-W4 v1 (2026-11-28)
+# 0011-W4 — Format table cells
+
+Status: Draft for G2. Implementation starts on an explicitly launched milestone branch after this brief and its contracts are committed.
+
+## Outcome
+
+On single-user and team boards, style a cell, rectangle, set of cells, rows, columns, or the whole table. Edit a text range's color, bold, strikethrough or link. Copy the chosen cells and paste them into an existing cell selection, growing the table when needed. Export chosen cells as CSV. Preserve the existing table arrangement, full-table interchange and text-link behavior.
+
+## Requirements
+
+Read [AGENTS.md](../../AGENTS.md), [CONTRIBUTING.md](../../CONTRIBUTING.md), [DESIGN.md](../../DESIGN.md) and these versioned contracts. Inherited rules, limits and dependencies continue to apply except where the current packet specifies a change.
+
+| Owner | Governs |
+| --- | --- |
+| [Document v25](../architecture/0001-document-v25.md) | Schema 19, sparse cell styles, inline runs, validation and table lifecycle |
+| [Interaction v55](../architecture/0001-interaction-v55.md) | Selection, formatting/editing UI, link actions, paste, clipboard/CSV commands and notices |
+| [Web modules v53](../architecture/0001-web-modules-v53.md) | Rendering/focus/commands, clipboard format and precedence, module ownership |
+| [Sync v21](../architecture/0003-sync-v21.md) | Shared data, admission, concurrency, recovery and Undo |
+| [Storage v8](../architecture/0001-storage-v8.md) | Local reload and limits |
+| [Board file v9](../architecture/0006-board-file-v9.md) | File export/import, outer version 3 |
+| [Team templates v7](../architecture/0008-team-templates-v7.md) | Template capture, preview and instantiation |
+| [API v19](../architecture/0003-api-v19.md) | Board and template input schema pins |
+
+Behavior baseline is public `9cc0ba7`. Record the committed G2 prerequisite base separately. The design choices were approved 2026-11-28 and are captured as public requirements in interaction v55. Fit controls using the existing measured bar and keep the existing editor, selection and arrangement affordances. The color and size presets use the current Board values. Typefaces, lists, external rich paste, and modification of merge geometry by paste are outside this brief. Existing service, storage-layout and outer board-file version numbers stay in force. The edit message gains one optional guarded-paste property. Outside the named new controls, the existing screens' markup stays exactly as at the base; comparison removes only the declared schema change for unchanged no-table fixtures. No dependency, service, database migration, environment setting or generated asset is required.
+
+## Implementation boundary
+
+Work on one branch and worktree. New source files have the project's SPDX header. Keep changes limited to these paths and the duties specified by the contracts.
+
+- **New** `apps/web/src/table-format.ts`, `apps/web/src/table-cell-clipboard.ts`, `apps/web/src/ui/table-format-controls.tsx`, `tests/table-format.test.mjs`.
+- **Board rules** `packages/board-rules/src/{document,marks,text-link}.ts`, `packages/board-rules/src/objects/{table,registry}.ts`.
+- **Shared document and room** `packages/board-sync/src/{codec,document-adapter,session,undo}.ts`, `packages/board-room/src/{conflicts,edit-session,edits,history,protocol,repair,room,snapshots}.ts`. Repair, history and snapshot edits are limited to style/mark validity and current schema adoption.
+- **Server boundaries** `apps/server/src/routes/boards.ts`, `apps/server/src/templates.ts`.
+- **Web** `apps/web/src/{App.tsx,table.ts,table-selection.ts,table-arrange.ts,table-csv.ts,clipboard.ts,text-runs.ts,text-links.ts,geometry.ts,board-export.ts,icons.tsx,storage.ts,board-file.ts}`, `apps/web/src/state/{use-board-document,use-editing-commands,use-canvas-input,use-page-keys,use-text-entry,use-text-links,use-object-layouts,use-editor-placement,use-hosted-board,use-geometry-edits,use-export}.ts`, `apps/web/src/ui/{context-bar,table-controls,content-field,format-preview}.tsx`, `apps/web/src/scene/{inline-editor,table-body,board-drawing,export-drawing}.tsx`, `apps/web/src/team/hosted-board.ts`, `apps/web/src/team/templates-rules.ts`, `apps/web/src/team/templates-section.tsx`, `apps/web/style.css`.
+- **Focused regressions** `tests/{document,tables,table-csv,table-arrange,board-file,storage,team-templates,text-link-rules,text-links,board-export,modules,find}.test.mjs`, `tests/server/{tables,imports,templates,history,text-links}.test.ts`, plus `tests/README.md` and `docs/guides/try-board.md` for the affected commands only.
+- **Schema pins only** `tests/{board-catalog,connector-styles,connectors,images,link-cards,mind-map,pages,room-imports,room-videos,room,shapes,strokes,team-import,video}.test.mjs` and `tests/server/{drawing-layout,mind-maps,pages,shared}.test.ts`. Move current/live pins only. Keep intentional old-version and unsupported-version fixtures with their test meaning. Escalate if another path is needed.
+
+## Acceptance and review scenarios
+
+Use a fresh board per row. Choose the Table tool and drag until the size indicator is 4 × 4 at 100% zoom. Release, click once for a whole table and again for a cell when needed. Type values by row: `Task, Owner, Status, Due`; `Ship CSV import, Ana, In review, Dec 2`; `Release notes, Ben, Doing, Dec 4`; `Demo rehearsal, Mia, To do, Dec 6`. Repeat applicable team scenarios with independent owner, editor and viewer sessions. Normalize the declared schema version when comparing unrelated existing fixtures without tables. A legacy table comparison also asserts that the only shape additions are the required empty styles and marks.
+
+| ID | Exercise and verify |
+| --- | --- |
+| N13-S1 | Click the table then A2, Shift-click B3. Use Fill → Blue and Bold, and check only those four cells. Plain-click A1, then Cmd/Ctrl-click C4, choose Large and check only those cells and Mixed sizes on the whole table. Use row 2 and column C grabbers with Align → Centre and Right. Clear A1, apply Blue and Large, then add a long value with Edit text and verify retained appearance and wrapped height. Reset fixture and Merge A2:B3, apply Violet to the merged anchor and verify only its span. |
+| N13-S2 | Double-click A3 and select “Release”. Open and dismiss Text color, then choose Blue, press Bold and Strikethrough, and use Link, address `https://example.com/release`, Apply. The menu returns the same range; “ notes” stays plain. Done commits one step. Undo restores the preceding plain span, Redo restores the formatted/link span. Save and reload; double-click A3 and put a caret in the link to exercise edit/remove and address refusal. Use collapsed-caret Bold in plain text to cover whole-cell style. Verify the safe link hover/card without visiting external pages. |
+| N13-S3 | In the fresh fixture format D4 with Violet and Right, and bold A2:B3. Copy the four cells with the standard shortcut, select D4 and paste with the standard shortcut. Exact new rows/columns: D4 is `Ship CSV import`, E4 `Ana`, D5 `Release notes`, E5 `Ben`. Both the original source and D4 appearance survive. Verify row and column targets separately, one Undo and one Redo, whole-table Copy/export and W2 blank-canvas import. |
+| N13-S4 | On a fresh fixture clear C3 text. Cmd/Ctrl-select A1 and C3, copy, then select B2 and paste. B2 becomes `Task`, D4 clears, B3 still reads `Ben`, and C2 still reads `In review`. Verify the packet addresses and two-entry mask. Reset, merge B2:C2, copy A1:B1 and paste into B2; refusal preserves the merge and board. Repeat with a disjoint destination set and on a table whose last column is 20 when the copy would add column 21. Verify selection, save state and Undo are unchanged on each refusal. |
+| N13-S5 | Select only A2 and B3 and export partial CSV with Cell actions and again from canvas focus with the CSV shortcut. Expect the inherited encoding for `Ship CSV import,` then `,Ben`. Repeat a selected range with Unicode, quote, newline and a formula-like literal; compare exact bytes with W2 safe serialization. Copy and Export cause no document change. Whole-table shortcut opens the dialog while its Export as CSV button downloads the original whole-table file. On the team viewer repeat the scope’s modifier selection and Copy cells. Verify partial paste and formatting are unavailable and CSV cannot download. |
+| N13-S6 | On a team fixture, owner styles A2 and editor edits D2; both appear in both sessions. Paste growth is one saved room revision and mirrors at both peers. Undo/Redo select the whole surviving table. Edit an added cell from the other session before the author undoes the growth, and assert the refusal leaves that peer's changes. Move a formatted row, recover by reload, and compare styled content and a styled blank through board-file export/import and team template instantiation on disposable boards. |
+| N13-S7 | On the same-origin local fixture exercise keyboard and menu Copy into native Paste. For Paste into cells menu, verify direct application when the packet is readable, or the exact keyboard fallback with unchanged board when permission or browser transport withholds it. Use two independent fresh copies and record the route and resulting bytes. Verify native fields keep their input handling. |
+
+| Criterion | Evidence that shows it |
+| --- | --- |
+| 0011-W4-AC01 | N13-S1, X13-W1 |
+| 0011-W4-AC02 | N13-S2, X13-W2 |
+| 0011-W4-AC03 | N13-S3, N13-S4, N13-S7, X13-W3, S482, S483 |
+| 0011-W4-AC04 | N13-S5, X13-W4 |
+| 0011-W4-AC05 | N13-S6, X13-W5, S482, S483, S484 |
+
+## Existing checks and guide dispositions
+
+- W3 verifies selection movement, Merge/Split and the existing arrange commands. X12-W13 keeps the App line budget and CSS checks; amend the App substring expectations using TF-W5. In modules.test update the 38 screen modules to 39 with table-format-controls.tsx, preserve the 264-line guard, and append the seven TF-W5 substitutions to the exact composition guard. F1-U14 keeps its extracted handler and existing canvas focus assertions. Keep its saved ID and topology assertions; current table fixtures carry empty mark lists and style arrays when they represent schema 19. Read v18 fixtures through their declared paths.
+- W2’s full-table Copy, CSV/TSV import, drop, export and refusal checks keep their assertions. X5-U17 retains existing control order with the new group after it; viewer whole-table action stays unavailable. X5-U18 retains the dialog shortcut at whole-table focus and tests the new partial shortcut on cell-level canvas focus. X5-U19–X5-U22 retain nested file/text/object and read-only behavior with no cell MIME. In N5-S5 add TF-I4’s selected-cell CSV direct result and retain the current whole-table dialog. N5-S7 retains whole-table focus order, N5-S8 local and team saves, and N5-S9 retains full-table viewer copy and no CSV. Add viewer cell selection/copy separately. N6-S5 retains the Export dialog commands invoked from the board panel (its existing “There are no tables to export.” case for cell selections). Its shortcut case uses partial CSV instead. N6-S7 retains its whole-table CSV button and whole-table dialog shortcut. X6-U11 keeps non-table assertions and adds cell-level gate, handled, blocked and fall-through cases. Updating one entry in the guide does not change the older brief files.
+- W27's object text link range, toolbar, clipboard and follow checks keep their assertions. Add table-cell link range and rendered link behavior to the new scoped check, including existing viewer restrictions on editing. Keep the W27 CSS suffix exactly, via TF-W5's new block location.
+- T-U28, T-U29, S480 and S481 retain their earlier persisted-merge assertions with the current pins and exact legacy dispositions in TF-S4. The two board-catalog future-version fixtures move from 19 to 20; add 19 as a current round-trip fixture.
+- The unguarded waiting/receipt tests in room.test and existing S109/S116/S117/S119 retain the original edit envelope, update-byte digest, generic dependency queue, unchanged replay, mismatch refusal, restore and role behavior. Guarded requests add separate cases in S482/S483, never changing those assertions. S479 uses live schema 19 and keeps its declared schema 16 preview and history/link assertions.
+
+Append two rows to the guide, keeping its unrelated rows. Update the W2 CSV row if it says a selected cell exports the whole table.
+
+| Guide | Try | Expected |
+| --- | --- | --- |
+| Part 1 | Choose the Table tool and drag until it shows 4 × 4, then release. Double-click A2, type `Draft`, and select it. Click Bold, then Done. Click the table then A2 if needed, Shift-click B3, and open Cell actions. Choose Copy cells. If the browser reports it could not copy, focus the canvas with the range still selected and press Cmd/Ctrl+C. Select D4 and press Cmd/Ctrl+V. | Bold remains on the word after Done. The copied 2 × 2 range lands from D4, adding one row and one column. The pasted cells are selected, and one Undo reverses that paste. |
+| Part 2 | On a shared board, the editor and owner open the same 4 × 4 table. The editor selects A2:B3 and applies Blue fill, and the owner enters text in D4. On the viewer session, click the table then A2, Shift-click B3, open Cell actions and invoke Copy cells. | Both edits converge. The viewer can copy the chosen cells and has no paste, format or export action. |
+
+## Focused check commands
+
+Use the checked-in toolchain. Typecheck and build only affected workspace entry points. The following commands are the proposed G2 evidence set, with filtered room commands. Use case names beginning with the new IDs below in existing or newly permitted focused files. Intentional old-version and future-version fixtures retain their test meaning.
+
+- **X13-W1** covers style defaults, exact selection, measured layout, mixed/focus and no-op.
+- **X13-W2** covers grapheme marks, editor exits, links and clipboard priority in native fields.
+- **X13-W3** covers payload validation, sparse projection, stale/merged/limit guards and exact no-op rules.
+- **X13-W4** covers CSV bytes, shortcut priority and read-only.
+- **X13-W5** covers schema 18-to-19 adoption, canonical storage, file, template and style remap.
+- **S482** covers guarded paste and inverse, exact frame cap, disjoint and competing cell edits, stale axes/merges, same-value identity changes, undeclared shared-state writes, zero-write no-op, and guarded receipt replay after later peer edits. Use an actual BoardSession and both room runners.
+- **S483** covers guarded history state and refusal when a peer alters a new axis or its styled empty cell.
+- **S484** covers legacy history deduplication, current-schema admission and file/template persistence pins in the server harness.
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm run typecheck
+node --test tests/table-format.test.mjs tests/tables.test.mjs tests/table-arrange.test.mjs tests/table-csv.test.mjs tests/text-link-rules.test.mjs tests/document.test.mjs tests/board-file.test.mjs tests/storage.test.mjs tests/team-templates.test.mjs tests/board-catalog.test.mjs tests/modules.test.mjs tests/find.test.mjs tests/text-links.test.mjs tests/board-export.test.mjs tests/room.test.mjs
+npm run test:server:node -- tests/server/tables.test.ts tests/server/imports.test.ts tests/server/templates.test.ts tests/server/history.test.ts tests/server/text-links.test.ts -t 'S479|S480|S481|S482|S483|S484'
+npm run test:server:workerd -- tests/server/tables.test.ts tests/server/imports.test.ts tests/server/templates.test.ts tests/server/history.test.ts tests/server/text-links.test.ts -t 'S479|S480|S481|S482|S483|S484'
+npm run test:server:node -- -t 'S109|S116|S117|S119'
+npm run test:server:workerd -- -t 'S109|S116|S117|S119'
+npm run build
+npm run build:server
+git diff --check
+```
+
+The independent review checks the exact candidate and the affected cases against the pre-change baseline. Report the actual command, result and exclusions for each required check. Select the regression slices at G2: W3 range/merge, W2 whole-table clipboard/CSV, and W27 unchanged link behavior. Check desktop Chrome and Safari's native cell clipboard, with the explicit menu fallback where clipboard access is withheld. No broader matrix is preauthorized. Verify denial, state recovery, format/link release, visual fit and the absence of unrelated file changes in the review.
+
+## Implementation record
+
+Append the milestone branch, prerequisite revision, behavior baseline, validated source/test revision, allowed commands and results, exclusions, dependency changes, and final branch tip. The independent reviewer records its own exact candidate separately.

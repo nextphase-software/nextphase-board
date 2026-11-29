@@ -1,7 +1,7 @@
 BRIEF VERSION: 0003-B4 v1 (2026-11-29)
 # 0003-B4 — Raise a fence older than a held recovery reservation
 
-Status: Implemented, awaiting independent review
+Status: Implemented and independently reviewed, awaiting maintainer merge
 
 ## Outcome
 
@@ -31,3 +31,23 @@ No format, API, dependency or schema change.
 
 Run the new unit tests on the baseline and candidate, the unit suite, typecheck and `build:server`,
 then both server runners once in Checks. Hosted deployment is outside this brief.
+
+## Implementation record
+
+Branch: `claude/0003-B4-held-recovery-reservation`, published for Checks as
+`codex/0003-B4-held-recovery-reservation`. Base: `343848c`. Validated product source: `2473de1`.
+Validated tests: `1fb81a1`, which changes no product source.
+
+| Check (Node 26.13.0, npm 11.20.0) | Result |
+| --- | --- |
+| `node --test tests/operator-restore.test.mjs` with `timer.ts` at `343848c` | OR-U17 (three cases), U18 and U20 fail as expected; 18 others pass |
+| The same file on the candidate | 23 of 23 passed |
+| `npm test` | 1,578 passed |
+| `npm run typecheck`; `npm run build:server` | Passed on `2473de1` |
+| Checks run 46296085657 on `1fb81a1` | All seven jobs passed at attempt 1: Node 482 passed, 3 skipped; workerd 475 passed, 8 skipped |
+
+The fault is covered by unit tests with the real room, storage and recovery code, not by a new server
+check. Known limits, unchanged: an unmarked room whose fence file alone is put back accepts the lower
+generation, and the Workers fence raises one step per call.
+
+No dependencies were added. Browser, hosted and speed checks were not run.

@@ -1,7 +1,7 @@
 BRIEF VERSION: 0003-B3 v2 (2026-11-29)
 # 0003-B3 — Recover a marked room before a logical restore
 
-Status: Implemented, awaiting independent review
+Status: Implemented and independently reviewed, awaiting maintainer merge
 
 ## Outcome
 
@@ -45,3 +45,31 @@ No format, API, dependency or schema change.
 
 Run the new unit tests on the baseline and candidate, the unit suite, typecheck and
 `build:server`, then both server runners. Hosted deployment is outside this brief.
+
+## Implementation record
+
+Branch: `claude/0003-B3-recover-marked-room`, published for Checks as
+`codex/0003-B3-recover-marked-room`. Base: `fbcd0fe`. Validated product source: `b1cd7f0`.
+Validated tests: `7f227af`, which changes no product source.
+
+| Check (Node 26.13.0, npm 11.20.0) | Result |
+| --- | --- |
+| `node --test tests/operator-restore.test.mjs` with the three room files at `fbcd0fe` | Criteria 1 and 2 regressions fail as expected |
+| The same file on the candidate | 17 of 17 passed |
+| `npm test` | 1,572 passed |
+| `npm run typecheck`; `npm run build:server` | Passed |
+| S116, S168 and S485 on Node | Passed; S485 failed with `room.ts` at `fbcd0fe` |
+| Checks run 46286894863 on `7f227af` | All seven jobs passed at attempt 3: Node 482 passed, 3 skipped; workerd 475 passed, 8 skipped |
+
+Checks needed two reruns of workerd part 2. In attempt 1, S352 failed while the test setup created
+an account. In attempt 2, the Supabase stack did not start and no test ran. Neither cause was found.
+The full suites were also run locally on `b1cd7f0`: workerd 477 passed, 1 failed, 5 skipped, and
+Node stopped after 430 passes and 1 failure when Vite's stack-trace formatter crashed. The failure
+was S31 on both, which also fails locally with the room files at `fbcd0fe` and passes in Checks.
+
+Known limits, unchanged by this brief: opening a marked board whose fence file is older than a held
+reservation can still accept a lower generation; the Workers fence raises one step per call; and a
+bare `restore_pending` from an older build raises twice. OR-U11 and OR-U16 check that an unmarked
+room stays unlocked, not that an open connection stays open.
+
+No dependencies were added. Browser, hosted and speed checks beyond the local suites were not run.

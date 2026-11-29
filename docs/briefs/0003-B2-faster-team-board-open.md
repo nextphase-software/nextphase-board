@@ -1,7 +1,7 @@
 BRIEF VERSION: 0003-B2 v1 (2026-11-28)
 # 0003-B2 — Speed up opening a team board
 
-Status: Ready
+Status: Implemented, awaiting independent review
 
 ## Outcome
 
@@ -49,4 +49,39 @@ on the team preview and a separate authenticated measurement.
 
 ## Implementation record
 
-Pending.
+Branch: `codex/0003-B2-faster-team-board-open`. Brief commit: `fb9cf14`.
+Validated source and tests: `8169c53cf7c0180044984327fa222d0532d92082`.
+Baseline: `7c9e723` with the same timing scenario applied in a disposable checkout.
+
+The fixture measures from requesting a ticket through receipt of the joined
+frame, including local decoding of the empty document. The local Supabase
+proxy added 30 ms per lifecycle, replay and role RPC on both revisions. Each
+run opened a new synthetic board once and reopened it three times while the
+prior sockets were still connected.
+
+| Local runner and revision | First open | Reopens | Authority calls, first / reopens |
+| --- | ---: | ---: | --- |
+| workerd baseline | 2,899 ms | 2,410 / 2,550 / 2,409 ms | 81 / 66, 68, 68 |
+| workerd candidate | 1,715 ms | 1,154 / 1,166 / 1,124 ms | 48 / 32, 32, 33 |
+| Node candidate | 1,711 ms | 1,155 / 1,142 / 1,137 ms | 48 / 32, 32, 32 |
+
+On workerd, first-open elapsed time fell by 41%, and median reopen elapsed
+time fell by 52%. The budget check failed as expected on the baseline
+and passed on both candidate runners.
+
+Commands run with Node 26.13.0 and npm 11.20.0:
+
+- `npm run test:server:workerd -- tests/server/timer.test.ts -t 'team board open bounds'`
+  on the baseline. The measurement completed and the budget assertion failed.
+- `npm run test:server:workerd` and `npm run test:server:node`, each with the
+  three server test files `timer.test.ts`, `voting.test.ts` and
+  `spotlight.test.ts`, filtered to the two new join cases and S226, S242, S244,
+  S246, S257, S329 and S341. Nine passed on each runner. This includes an
+  in-flight access revocation and a required authority source outage.
+- `npm run typecheck --workspace nextphase-board-room`, `npm run build:server`
+  and `git diff --check` passed.
+
+No dependencies were added. Full suites, browser checks and hosted post-fix
+timings were outside this implementation run. An independent review of the
+candidate and maintainer merge precede the team-preview deployment and
+authenticated hosted measurement.

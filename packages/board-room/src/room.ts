@@ -422,7 +422,16 @@ export class Room {
       await this.load();
       const storedTicket = this.env.storage.all("SELECT * FROM tickets WHERE digest = ?",await this.env.hash(bytes(ticket)))[0];
       if(!storedTicket || Number(storedTicket.expires_at)<=this.env.now() || Number(storedTicket.token_expires_at)<=this.env.now())throw new RoomError(401,"ticket_invalid");
-      try { await this.refresh(true); await this.timer.authority(); this.timer.snapshot(); await this.voting.authority(); this.voting.validate(); } catch(error) { if(error instanceof RoomError)throw error;throw new RoomError(503,"service_unavailable"); }
+      try {
+        await this.refresh(true);
+        // With no recipient yet, Timer and Voting use the same room authority.
+        await this.timer.authority();
+        this.timer.snapshot();
+        this.voting.validate();
+      } catch (error) {
+        if (error instanceof RoomError) throw error;
+        throw new RoomError(503, "service_unavailable");
+      }
       const person = await consumeTicket(this.env, ticket);
       const grant = await this.access.lookup(person.id, this.boardId);
       if (person.expiresAt <= this.env.now()) throw new RoomError(401, "ticket_invalid");
@@ -441,18 +450,37 @@ export class Room {
       if (!this.presence.open(connection)) return;
       await this.expire();
       if (attachment.expiresAt <= this.env.now()) return;
-      const grant = this.access.get(attachment.id);
-      if (!grant || attachment.epoch !== grant.epoch) { this.close(connection, closeCode(grant?.role ?? null, attachment.role)); return; }
-      await this.timer.authority(connection);
-      await this.voting.authority(connection);
-      await this.spotlight.recover();await this.spotlight.expire();
+      const previousGrant = this.access.get(attachment.id);
+      if (!previousGrant || attachment.epoch !== previousGrant.epoch) {
+        this.close(connection, closeCode(previousGrant?.role ?? null, attachment.role));
+        return;
+      }
+      await this.spotlight.recover();
+      await this.spotlight.expire();
+
+      // Spotlight checks the recipient through Voting and Timer and also
+      // validates the presenter. Build all three projections at that boundary.
+      const generation = await this.spotlight.authority(connection);
+      const current = connection.attachment();
+      const grant = this.access.get(current.id);
+      if (current.expiresAt <= this.env.now()) { this.close(connection, 4401); return; }
+      if (current.restoreGeneration !== generation || meta(this.env.storage, "restore_generation") !== generation) {
+        this.close(connection, 4423);
+        return;
+      }
+      if (!grant || current.epoch !== grant.epoch || current.role !== grant.role) {
+        this.close(connection, closeCode(grant?.role ?? null, current.role));
+        return;
+      }
+      if (this.access.locked) throw new RoomError(503, "service_unavailable");
+      if (!this.env.connections().some(peer => peer.attachment().connectionId === current.connectionId)) return;
       this.voting.reconcileTargets();
-      const voting = await this.voting.stamp(connection);
-      const spotlight=await this.spotlight.stamp(connection);
-      if(this.voting.running())this.presence.clearSpatial(false);
+      const voting = this.voting.projection(connection);
+      const spotlight = this.spotlight.projection(connection);
+      if (this.voting.running()) this.presence.clearSpatial(false);
       send(connection, { kind: "joined", role: grant.role, epoch: grant.epoch,
-        restoreGeneration: meta(this.env.storage, "restore_generation"),
-        spotlight:spotlight.spotlight, timer: this.timer.snapshot(), serverNowMs: this.env.now(), voting: voting.voting,
+        restoreGeneration: generation,
+        spotlight, timer: this.timer.snapshot(), serverNowMs: this.env.now(), voting,
         revision: meta(this.env.storage, "revision"), update: base64(Y.encodeStateAsUpdate(this.doc)),
         self: connection.attachment().presence, present: this.presence.list(attachment.connectionId) });
       this.comments.snapshot(connection);

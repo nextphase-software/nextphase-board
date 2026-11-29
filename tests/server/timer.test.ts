@@ -38,6 +38,66 @@ const versions=()=>ok(`/boards/${f.a}/versions`);
 async function intent(c:Client){const list=await versions(),v=list.versions[0];await edit(c,'Before pending history');const head=(await versions()).head;const input={requestId:crypto.randomUUID(),expectedRevision:head.revision,expectedGeneration:head.generation};await driver.control({failHistory:'fence'});const r=await req(`/boards/${f.a}/versions/${v.id}/restore`,'owner','POST',input);assert.equal(r.status,503);const rows=await driver.rows(f.a,'history_requests');assert(rows.some(r=>JSON.parse(r.result).phase==='intent'));assert((await driver.rows(f.a,'history_intent_chunks')).length>0);return {input,v};}
 async function historyRestore(v:any,input:any){return ok(`/boards/${f.a}/versions/${v.id}/restore`,'owner','POST',input);}
 const check=(id:number,name:string,fn:()=>Promise<void>)=>test(`S${id} ${name}`,async()=>{try{await import('../../packages/board-sync/src/timer.ts');f=await helper('removal-fixture');await clock(Date.now());await freshTokens();await fn();pass++;console.log(`PASS: S${id} ${name}`);}catch(e){fail++;console.log(`FAIL: S${id} ${name}`);throw e;}});
+test('team board open bounds repeated authority calls', async () => {
+  f = await helper('removal-fixture');
+  await clock(Date.now());
+  await freshTokens();
+  const authorityRpcs = ['lifecycle_value', 'access_changes_after', 'board_role'];
+  const samples: { phase: string; ms: number; calls: number }[] = [];
+  try {
+    for (const rpc of authorityRpcs) await helper('proxy', { rpc, delayMs: 30 });
+    // Keep each socket open through the next join so close processing stays
+    // outside the measured interval. No presence or workshop commands are sent.
+    for (let index = 0; index < 4; index++) {
+      await helper('proxy', { clearLog: true });
+      const start = Date.now();
+      const { j, doc } = await join();
+      const ms = Date.now() - start;
+      const log = await helper('proxy');
+      const calls = log.filter((entry: { name: string; parameters: { board?: string } }) =>
+        entry.parameters.board === f.a && authorityRpcs.includes(entry.name)).length;
+      samples.push({ phase: index === 0 ? 'first open' : 'reopen', ms, calls });
+      assert.equal(doc.getMap('objects').size, 0);
+      assert.equal(j.timer.status, 'idle');
+      assert.equal(j.voting.session.status, 'idle');
+      assert.equal(j.voting.own, null);
+      assert.equal(j.spotlight.session.phase, 'idle');
+    }
+  } finally {
+    for (const rpc of authorityRpcs) await helper('proxy', { rpc, delayMs: 0 });
+  }
+  console.log('MEASURE-TEAM-BOARD-OPEN ' + JSON.stringify({ runner, rpcDelayMs: 30, samples }));
+  assert(samples[0].calls <= 52, 'first open exceeded the authority RPC budget');
+  assert(samples.slice(1).every(sample => sample.calls <= 40), 'reopen exceeded the authority RPC budget');
+});
+test('revocation during room join withholds the document and workshop projections', async () => {
+  f = await helper('removal-fixture');
+  await clock(Date.now());
+  await freshTokens();
+  const { ticket } = await ok(`/boards/${f.a}/join-tickets`, 'granted', 'POST', undefined, 201);
+  await helper('proxy', {
+    rpc: 'board_role', hold: true, clearLog: true,
+    parameters: { board: f.a, person: f.people.granted.id },
+  });
+  const outcome = driver.connect(`/boards/${f.a}/join?ticket=${ticket}`).then(
+    peer => { peers.push(peer); return { peer }; },
+    (error: Error) => ({ error }),
+  );
+  try {
+    await until(async () => (await helper('proxy')).some((entry: { name: string; heldAt?: number }) =>
+      entry.name === 'board_role' && entry.heldAt));
+    await rpc('remove_grant', { board: f.a, person: f.people.granted.id });
+  } finally {
+    await helper('proxy', { release: 'board_role' });
+  }
+  const result = await outcome;
+  if ('peer' in result && result.peer) {
+    await until(() => result.peer.closed === 4403);
+    assert(!result.peer.messages.some(message => message.kind === 'joined' || message.timer || message.voting || message.spotlight));
+  } else {
+    assert.match(String(result.error), /403/);
+  }
+});
 check(225,'all effective roles control non-starter timers; denied people have no snapshot',async()=>{
  const owner=await join();for(const who of ['owner','editor','viewer','granted']){if(who==='granted')await rpc('write_board_grant',{board:f.a,person:f.people.granted.id,role:'viewer'});const c=await join(who);await accepted(owner,'start');for(const a of ['pause','resume','extend','end'])await accepted(c,a);await accepted(c,'start');await accepted(c,'end');if(['viewer','granted'].includes(who))assert.equal((await edit(c,'Denied')).reason,'role_too_low');}
  for(const who of ['plain','outsider']){const r=await req(`/boards/${f.a}/join-tickets`,who,'POST');assert.equal(r.status,404);assert(!JSON.stringify(await r.json()).includes('timer'));}

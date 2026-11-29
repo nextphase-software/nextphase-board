@@ -206,3 +206,45 @@ The server filters, builds and browser checks were outside this follow-up.
 The corrected S482 awaits a fresh server-only run on Node and workerd with
 the local stack. The commit containing this follow-up record is the final
 branch tip at handoff.
+
+### Unnamed editing and palette highlight follow-up (2026-11-28)
+
+| Item | Revision or result |
+| --- | --- |
+| Milestone branch | `codex/0011-W4-format-table-cells` |
+| G2 prerequisite | `0beab439827f8c55024b4a95229436515dddd990` |
+| Behavior baseline | `9cc0ba785d93a2b71a1e6d4ba8e53bf94418e779` |
+| Previous implementation tip | `4c0d30e5cdb71284ad275316ca0fccda6a5ed93a` |
+| Validated source and tests | `c65a542a25881f0a1cbbd3895a2f6f6ea8eee1ff` |
+| Toolchain | Node 26.13.0, npm 11.20.0 |
+| Dependencies | No changes |
+
+- The staged edit, format command and paste preflight validate an invalid local
+  title with a validation-only placeholder, following the CSV preflight's
+  convention. The edited board keeps its draft title. Table and document limits
+  still apply. Hosted canonical validation and Save retain their title checks.
+  The focused regression drives the cell commit and canvas clipboard handlers
+  on an unnamed board, verifies one 4 × 4 to 5 × 5 paste and its Undo, and checks
+  strict hosted and file persistence preflights.
+- The cell editor reuses its existing selection mirror while the Text color
+  menu owns focus. The highlight is behind the text and hidden on menu close.
+  This uses the current cell range and the existing menu focus restoration.
+  The object link highlight CSS suffix and App composition checks passed.
+
+| Exact command | Result |
+| --- | --- |
+| `node --version && npm --version` | `v26.13.0` and `11.20.0` |
+| `node --test --test-name-pattern='X13-W2 unnamed' tests/table-arrange.test.mjs` | 1 passed, 0 failed |
+| `node --test --test-name-pattern='X13-W[12]\|X13-W3 validates\|X12-W13\|X11-W(14\|20)\|state hooks keep\|App composition changes' tests/table-format.test.mjs tests/table-arrange.test.mjs tests/text-links.test.mjs tests/modules.test.mjs` | 9 passed, 0 failed, 0 skipped |
+| `npm run typecheck` | Passed |
+| `npm run build` | Web build passed |
+| `git diff --check` and `git diff --cached --check` | Passed |
+
+The public-boundary hooks passed. Git reported a permission error during
+automatic packed-ref maintenance and successfully wrote the source commit.
+Server builds and server suites, browser checks, and broader tests were
+excluded from this web-only follow-up. The independent Chrome check owns the
+exact unnamed Guide Part 1 walkthrough and the focused palette appearance and
+keyboard checks. The earlier W27 paste-as-plain failure also reproduced on the
+behavior baseline and remains outside this fix. The commit containing this
+record is the final branch tip at handoff.

@@ -202,11 +202,11 @@ check(26, 'cross-page find uses page order, current-page first, wrapping and the
   assert.equal(s.resultPageLine(without,{current:results[0],removed:null}),'');
   const faded=find.fadedIds(drawn(b).filter(o=>o.page===first),results,new Set());assert.equal(faded.size,0);
 });
-check(27, 'storage and board files accept 13–18, classify 19 as newer, and preserve all pages', async () => {
+check(27, 'storage and board files accept 13–19, classify 20 as newer, and preserve all pages', async () => {
   const {s,board}=await fixture(),{writeBoardFile,readBoardFile}=await load('apps/web/src/board-file.ts'),{decode,digest}=await load('apps/web/src/storage.ts');
   const file=raw=>({size:Buffer.byteLength(raw),arrayBuffer:async()=>new TextEncoder().encode(raw).buffer});
   assert.deepEqual(await readBoardFile(file(await writeBoardFile(board))),board);
-  const payload=JSON.stringify({...board,schemaVersion:19}),sha256=await digest(payload);
+  const payload=JSON.stringify({...board,schemaVersion:20}),sha256=await digest(payload);
   await assert.rejects(decode(JSON.stringify({formatVersion:1,storageRevision:1,payload,sha256})),/newer|Unsupported|unknown/i);
   await assert.rejects(readBoardFile(file(JSON.stringify({format:'nextphase-board',fileVersion:1,payload,sha256}))),/newer version/);
   assert.equal(s.validate({...board,schemaVersion:13}).schemaVersion,13);

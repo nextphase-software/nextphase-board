@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { catalog } from "../apps/web/src/activities/catalog.ts";
 import { activityBox, activityPreview, activityView, insertActivity, readActivity } from "../apps/web/src/activities.ts";
 import { readBoardFile, writeBoardFile } from "../apps/web/src/board-file.ts";
-import { add, canonical, empty as emptyBoard, validate } from "../packages/board-rules/src/document.ts";
+import { add, canonical, empty as emptyBoard, upgrade, validate } from "../packages/board-rules/src/document.ts";
 import { emptyHistory, record, redo, undo } from "../apps/web/src/history.ts";
 import { groupObjects } from "../apps/web/src/group.ts";
 import { hasEnds, hasRectangle, isContainer, orderBand, rectangleType } from "../packages/board-rules/src/objects/registry.ts";
@@ -51,7 +51,9 @@ for (const [i, entry] of catalog.entries()) {
     assert(board.objects.length >= 1 && board.objects.length <= 40);
     const written = JSON.parse(await writeBoardFile(board));
     assert.equal(written.fileVersion, 3);
-    assert.deepEqual(JSON.parse(written.payload), { document: JSON.parse(entry.file).payload, assets: [] });
+    const payload = JSON.parse(written.payload);
+    assert.equal(JSON.parse(payload.document).schemaVersion, 19);
+    assert.deepEqual(payload, { document: canonical(upgrade(board)), assets: [] });
   });
 }
 

@@ -164,3 +164,45 @@ and a team-stack startup were outside this implementation run. The
 public-boundary hooks passed. Git reported a permission error during
 automatic packed-ref maintenance and successfully wrote the source commit.
 The commit containing this record is the final branch tip at handoff.
+
+### S482 server-only follow-up (2026-11-28)
+
+| Item | Revision or result |
+| --- | --- |
+| Milestone branch | `codex/0011-W4-format-table-cells` |
+| G2 prerequisite | `0beab439827f8c55024b4a95229436515dddd990` |
+| Behavior baseline | `9cc0ba785d93a2b71a1e6d4ba8e53bf94418e779` |
+| Previous implementation tip | `b26264698f59c4c958c3edcd54a23277ad909229` |
+| Follow-up test revision | `8a254794682ded53d03b80c7f031ae92f5e46bbe` |
+| Toolchain | Node 26.13.0 |
+| Dependencies | No changes |
+
+Independent server validation of the previous implementation completed seven
+passes and one failure in each named W4 filter on Node and workerd. S482 timed
+out waiting for the original guarded frame to resend. The room size gate
+refuses before parsing the request ID. BoardSession handles that unscoped
+refusal by dropping outstanding work and rejoining. S482 now sends its over-cap
+probe on the raw replay peer, checks the refusal and unchanged edit count,
+and checks that the author's request is waiting at disconnect and saved on
+byte-identical replay. The successful inverse and preservation of the later
+peer's edit remain part of S482. Production code is unchanged.
+
+```sh
+node --check tests/server/tables.test.ts
+node --test --test-name-pattern='X13-W3 (the shared guard|BoardSession)' tests/table-format.test.mjs
+git diff --check
+```
+
+The syntax and whitespace checks passed. Both selected X13-W3 tests passed.
+A `node --input-type=module` diagnostic used a real Room, in-memory SQLite and
+BoardSession. It passed the over-cap refusal with unchanged edit and receipt
+counts, exact receipt replay, guarded undo and redo preserving the later peer
+edit, and admission at the cap. The diagnostic's first setup counted its table
+seed in the author's history. Seeding from the peer corrected the fixture.
+The public-boundary hooks passed. Git reported a permission error during
+automatic packed-ref maintenance and successfully wrote the test commit.
+
+The server filters, builds and browser checks were outside this follow-up.
+The corrected S482 awaits a fresh server-only run on Node and workerd with
+the local stack. The commit containing this follow-up record is the final
+branch tip at handoff.

@@ -248,3 +248,38 @@ exact unnamed Guide Part 1 walkthrough and the focused palette appearance and
 keyboard checks. The earlier W27 paste-as-plain failure also reproduced on the
 behavior baseline and remains outside this fix. The commit containing this
 record is the final branch tip at handoff.
+
+### G3 integration schema pins (2026-11-28)
+
+| Item | Revision or result |
+| --- | --- |
+| Milestone branch | `codex/0011-W4-format-table-cells` |
+| Integration base | `14e0c3e1f38f88606435a981a8bf6cb47e31c7fb` |
+| Upstream parent | `22af74eb28d1b2db0c3730386b9a8d06e647ec1f` |
+| Accepted build parent | `2a3d629dbb930e6ba497516562bea9c6381db413` |
+| Validated source and tests | `f28203a8336fbe7e23cbbb03bdff6afe97fcdf7e` |
+| Toolchain | Node 26.13.0 |
+| Dependencies | No changes |
+
+Main Checks run `46212054079` surfaced five stale assertions. G3 CI was the
+first to expose the activity test path for this milestone. The three activity
+cases still check exact built-in schema 7 bytes, schema 7 readback, titles,
+object counts, and the sole module export. They now assert that a new file uses
+outer version 3 and carries the same board's canonical schema 19 document with
+empty assets, per board-file v9. MM-U2 and P2-U27 refuse schema 20 and retain
+schema 19 acceptance. The upstream pages CSS assertions, application files, and
+fixture bytes are unchanged.
+
+```sh
+node --version
+node --test --test-name-pattern='^(retrospective|brainstorm|kanban): exact file bytes|^(MM-U2|P2-U27) ' tests/activities.test.mjs tests/mind-map.test.mjs tests/pages.test.mjs
+git diff --check
+git diff --cached --check
+```
+
+The version check returned `v26.13.0`. The five selected cases passed, with
+zero failures and zero skips. Both whitespace checks and public-boundary hooks
+passed. Git reported a permission error during automatic packed-ref maintenance
+and successfully wrote the test commit. Builds, broader tests, browser checks,
+and hosted checks were excluded from this test-only follow-up. The commit
+containing this record is the final branch tip at handoff.

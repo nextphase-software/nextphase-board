@@ -112,3 +112,55 @@ Also allow `apps/web/src/scene/table-buttons.tsx` and `apps/web/src/state/use-ta
 ## Implementation record
 
 Append the milestone branch, prerequisite revision, behavior baseline, validated source/test revision, allowed commands and results, exclusions, dependency changes, and final branch tip. The independent reviewer records its own exact candidate separately.
+
+### Implementation handoff (2026-11-28)
+
+| Item | Revision or result |
+| --- | --- |
+| Milestone branch | `codex/0011-W4-format-table-cells` |
+| Public main prerequisite | `0beab439827f8c55024b4a95229436515dddd990` |
+| Behavior baseline | `9cc0ba785d93a2b71a1e6d4ba8e53bf94418e779` |
+| Maintainer amendments | A1 `a6faeed2292888793067d64243d85b5acd213375` and A2 `e0db1b17436949bacef77800c7bf6087cf309d2d` |
+| Validated source and tests | `7c74d7f8861728b56bbe73bb725d552056f1d4dc` |
+| Toolchain | Node 26.13.0 from the official release with its SHA-256 checked, npm 11.20.0 |
+| Dependencies | No additions or version changes |
+
+The implementation includes schema 19 cell styles and marks, staged cell
+editing, partial CSV, viewer selection and Copy, and guarded hosted paste
+and history. The focused local tests exercise the guard in memory, including
+the exact `BoardSession` replay frame and refusal when one of its original
+units has since changed. The configured codebase graph executable was absent,
+so source discovery used narrow repository searches.
+
+The install, typecheck, affected builds and whitespace check passed. The
+focused command passed 356 tests with zero failures and zero skips, including
+the W2, W3 and W27 regression slices and A2 viewer grabbers.
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm run typecheck
+node --test tests/table-format.test.mjs tests/tables.test.mjs tests/table-arrange.test.mjs tests/table-csv.test.mjs tests/text-link-rules.test.mjs tests/document.test.mjs tests/board-file.test.mjs tests/storage.test.mjs tests/team-templates.test.mjs tests/board-catalog.test.mjs tests/modules.test.mjs tests/find.test.mjs tests/text-links.test.mjs tests/board-export.test.mjs tests/room.test.mjs
+npm run build
+npm run build:server
+git diff --check
+```
+
+All four server commands exited with code 1 in global setup with `ENOENT`
+for `tests/server/.stack.json`. No `BOARD_TEST_STACK` override was configured.
+No server cases ran in either runner. This includes S482–S484 and the A1
+terminal order-key check. The independent review owns those checks.
+
+```sh
+npm run test:server:node -- tests/server/tables.test.ts tests/server/imports.test.ts tests/server/templates.test.ts tests/server/history.test.ts tests/server/text-links.test.ts -t 'S479|S480|S481|S482|S483|S484'
+npm run test:server:workerd -- tests/server/tables.test.ts tests/server/imports.test.ts tests/server/templates.test.ts tests/server/history.test.ts tests/server/text-links.test.ts -t 'S479|S480|S481|S482|S483|S484'
+npm run test:server:node -- -t 'S109|S116|S117|S119'
+npm run test:server:workerd -- -t 'S109|S116|S117|S119'
+```
+
+Chrome and Safari native clipboard transport, the menu fallback, visual
+fit and the team scenarios remain for independent review. Full suites,
+broader browser, performance, accessibility and security checks, a new VM
+and a team-stack startup were outside this implementation run. The
+public-boundary hooks passed. Git reported a permission error during
+automatic packed-ref maintenance and successfully wrote the source commit.
+The commit containing this record is the final branch tip at handoff.

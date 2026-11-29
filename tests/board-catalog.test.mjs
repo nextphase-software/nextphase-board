@@ -232,10 +232,14 @@ test("refresh validates both records, carries metadata only on a matching head, 
     assert.equal(result.title, "Old title"); assert.equal(result.savedAt, 123); assert.equal(result.fromFile, true);
     assert.equal(result.head, fingerprint(raw));
   }
-  const payload = JSON.stringify({ ...board(other), schemaVersion: 19 });
+  const payload = JSON.stringify({ ...board(other), schemaVersion: 20 });
   const future = JSON.stringify({ formatVersion: 1, storageRevision: 1, payload, sha256: await digest(payload) });
   const x = database([[boardKeys(other).head, future]]), [result] = await x.store().refreshList();
   assert.deepEqual(result, { ...entryDefaults(other), head: fingerprint(future), state: "newer" });
+  const current = { ...board(other), schemaVersion: 19 }, currentRaw = await wrap(current);
+  const present = database([[boardKeys(other).head, currentRaw]]);
+  assert.deepEqual((await readPair([currentRaw, undefined], other)).board, current);
+  assert.notEqual((await present.store().refreshList())[0].state, "newer");
   const y = database([[boardKeys(other).head, imported], [LIST_KEY, serializeList([entry(other, { head: "stale", savedAt: 42, fromFile: false })])]]);
   const [fresh] = await y.store().refreshList(); assert.equal(fresh.savedAt, null); assert.equal(fresh.fromFile, true);
   const z = database([[boardKeys(other).head, head]]);
@@ -319,7 +323,7 @@ test("collection keeps another board's, previous and future-version asset refere
   for (const [record,raw] of [
     [boardKeys(other).head,await wrap(b)],
     [boardKeys(other).previous,await wrap(b)],
-    [boardKeys(other).head,JSON.stringify({payload:JSON.stringify({...b,schemaVersion:19})})],
+    [boardKeys(other).head,JSON.stringify({payload:JSON.stringify({...b,schemaVersion:20})})],
   ]) {
     const d=database([[key,imagePicture],[record,raw]]); await d.store(id).create(board(id),new Map()); assert(d.data.has(key)); assert(!d.reads.includes(key));
   }

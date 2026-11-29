@@ -51,6 +51,7 @@ export function useEditorPlacement({
       // A node's editor opens with the caret at the end (only a starter map selects its root's text).
       if (item && (isMindNode(item) || isTable(item))) editor.current?.setSelectionRange(editor.current.value.length, editor.current.value.length);
       else if (item && hasText(item) && !objectType(item.type).richText && item.text === objectType(item.type).initialText) editor.current?.select();
+      if (item && isTable(item)) placed?.(!!editor.current);
     }
   }, [inline, selected, tableCell?.row, tableCell?.column]);
   useEffect(() => {

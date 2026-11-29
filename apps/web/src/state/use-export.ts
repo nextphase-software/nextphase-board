@@ -207,6 +207,12 @@ export function useExport<Layouts>(input: Input<Layouts>) {
   const gate = opening();
   return {
     open: () => openFrom(scene.current),
+    openShortcut(exportCells: () => "handled" | "blocked" | "fall-through") {
+      const gate = opening();
+      if (gate.disabled) return false;
+      if (gate.reason) { input.setMessage(gate.reason); return true; }
+      return exportCells() === "fall-through" ? openFrom(scene.current) : true;
+    },
     button: {
       shown: gate.shown,
       disabled: gate.disabled || running,

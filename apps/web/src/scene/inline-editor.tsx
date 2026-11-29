@@ -6,11 +6,15 @@ import { labelEditorBox } from "../connectors";
 import { textUnits } from "nextphase-board-rules/styles.ts";
 import type { View } from "../view";
 
-import { cellLineHeight } from "../table";
+import { cellLineHeight, type TableEntry } from "../table";
+import { cellKey } from "nextphase-board-rules/objects/registry.ts";
+import { effectiveCellStyle } from "../table-format";
+import { CellFormatPreview } from "../ui/format-preview";
 import type { Rectangle } from "../resize";
 
 type Props = {
   tableEditorBox?: Rectangle;
+  tableEntry?: TableEntry;
   inlineSurface: RefObject<HTMLElement | null>;
   trackPointer: PointerEventHandler;
   pos: (o: { x: number; y: number }) => { left: number; top: number };
@@ -21,12 +25,16 @@ type Props = {
   nativeEditor: ReactNode;
 };
 
-export function InlineEditor({ tableEditorBox, inlineSurface, trackPointer, pos, item, view, itemHeight, text, nativeEditor }: Props) {
+export function InlineEditor({ tableEditorBox, tableEntry, inlineSurface, trackPointer, pos, item, view, itemHeight, text, nativeEditor }: Props) {
   if (isTable(item) && tableEditorBox) {
-    const font = textUnits(item.textSize);
+    const draft = tableEntry?.draft;
+    const style = draft && effectiveCellStyle(item, draft.cell, draft.style);
+    const font = textUnits(style?.size ?? item.textSize);
+    const layout = draft && item.tableLayout?.styled?.get(cellKey(draft.cell));
     return <section ref={inlineSurface} className="inline table-editor" onPointerEnter={trackPointer} onPointerDown={trackPointer} onPointerMove={trackPointer}
       style={{ ...pos(tableEditorBox), width: tableEditorBox.width * view.z, height: tableEditorBox.height * view.z,
-        fontFamily: "system-ui", fontSize: font * view.z, lineHeight: cellLineHeight(font) * view.z + "px" }}>
+        fontFamily: "system-ui", fontSize: font * view.z, lineHeight: cellLineHeight(font) * view.z + "px", textAlign: style?.align }}>
+      {draft && layout && draft.marks.length > 0 && <CellFormatPreview layout={layout} zoom={view.z} width={tableEditorBox.width} />}
       {nativeEditor}
     </section>;
   }

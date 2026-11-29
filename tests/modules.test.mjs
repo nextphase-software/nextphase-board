@@ -116,7 +116,7 @@ test("the import guards catch each forbidden form", () => {
   }
 });
 
-test("screen parts contain exactly the thirty-eight screen modules named through 0011-W3 v1", () => {
+test("screen parts contain exactly the thirty-nine screen modules named through 0011-W4 v1", () => {
   assert.deepEqual(screenParts, [
     "arrange-controls.tsx",
     "board-panel.tsx",
@@ -151,6 +151,7 @@ test("screen parts contain exactly the thirty-eight screen modules named through
     "shapes-panel.tsx",
     "stroke-controls.tsx",
     "table-controls.tsx",
+    "table-format-controls.tsx",
     "table-menu.tsx",
     "tape-controls.tsx",
     "templates-panel.tsx",
@@ -791,6 +792,13 @@ test("0011-W3 App composition changes only its recorded substitutions", () => {
   ["tableResizing={tableGesture.resizing}", "tableResizing={tableGesture.resizing || tableArrange.dragging} tableCells={tableArrange.cells}"],
   ["openLink: () => textLinks.shortcut(),", "openLink: () => textLinks.shortcut(), arranging: () => tableArrange.dragging,"],
   ["onKeyDown={pageKeyDown} onKeyDownCapture={images.guardGesture}", "onKeyDown={pageKeyDown} onKeyDownCapture={images.guardGesture} className={tableArrange.dragging ? \"table-dragging\" : undefined}"],
+  ["{ tableAction, tableSize, tableData,", "{ tableAction, tableSize, tableData, tableFormat,"],
+  ["pages, tableSelection, chooseTable, growTableRows, tableMeasure", "pages, tableSelection, tableEntry, chooseTable, growTableRows, tableMeasure"],
+  ["openExport: exporter.open,", "openExport: () => exporter.openShortcut(tableData.exportSelection),"],
+  ["textSelection, inline, edit, editor, finishTextSession, scene, readOnly, busy, composing, tool, tidyOpen:", "textSelection, tableSelection, tableEntry, inline, edit, editor, finishTextSession, scene, readOnly, busy, composing, tool, tidyOpen:"],
+  ["onPaste={tableData.paste(links.paste(hostedPaste ?? images.paste(() => clipboardCommand(\"Paste\"))))}", "onCopy={tableData.copyCells} onPaste={tableData.cellPaste(tableData.paste(links.paste(hostedPaste ?? images.paste(() => clipboardCommand(\"Paste\")))))}"],
+  ["tableSelection={tableSelection} tableDraft={tableEntry.draft?.text}", "tableSelection={tableSelection} tableFormat={tableFormat} tableDraft={tableEntry.draft?.text}"],
+  ["tableEditorBox={tableEditorBox} view={view}", "tableEditorBox={tableEditorBox} tableEntry={tableEntry} view={view}"],
 ];
   let expected = base;
   for (const [from, to] of substitutions) {

@@ -714,6 +714,14 @@ and the team template reads and writes. All run in `npm test` without
 Supabase or a browser. S480 and S481 in `tests/server/tables.test.ts` run in
 both server suites with the separate local stack.
 
+0011-W4 adds X13-W1–X13-W5 in `tests/table-format.test.mjs` for cell styles,
+text marks and links, sparse clipboard packets, partial CSV and schema 19
+round trips. The focused W2, W3 and W27 regressions and both server runner
+filters are listed in the [0011-W4 brief](../docs/briefs/0011-W4-format-table-cells.md#focused-check-commands).
+S482–S484 in `tests/server/tables.test.ts` cover guarded paste and replay,
+history refusal and schema adoption. Browser clipboard transport and team
+stack evidence are part of independent review.
+
 ## Node server shutdown (0003-B1)
 
 NB-120 ran on `codex/0003-B1-node-stop-hang` from `0252f46`. Validated source

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { canonical, validate, type Board } from "nextphase-board-rules/document.ts";
+import { canonical, upgrade, validate, type Board } from "nextphase-board-rules/document.ts";
 import { digest } from "./storage.ts";
 import { pictureOf, isMedia, isVideo } from "nextphase-board-rules/objects/registry.ts";
 import { assetKey, assetKind, isPictureKind, boardPictures, pictureBytes, PICTURE_LIMIT, tabPictures, validPicture, boardVideos, videoBytes, VIDEO_LIMIT, tabVideos, validVideoRecord, type VideoRecord, type Videos, type Picture, type Pictures } from "./image-assets.ts";
@@ -16,7 +16,7 @@ export function pictureBase64(bytes: ArrayBuffer): string {
   return btoa(chunks.join(""));
 }
 export async function writeBoardFile(shown: Board, unchanged?: Board, pictures: ReadonlyMap<string, Picture> = tabPictures, videos: ReadonlyMap<string, VideoRecord> = tabVideos) {
-  const board = unchanged ?? shown, document = canonical(board);
+  const board = upgrade(unchanged ?? shown), document = canonical(board);
   for (const media of board.objects) {
     const hash = pictureOf(media);
     if (!hash) continue;
@@ -64,7 +64,7 @@ export async function readBoardBundle(file: { size: number; arrayBuffer: () => P
   }
   let board;
   try { board = JSON.parse(document); } catch { return refuse(FILE_REASONS[3]); }
-  if (Number.isSafeInteger(board?.schemaVersion) && board.schemaVersion > 18) refuse(FILE_REASONS[4]);
+  if (Number.isSafeInteger(board?.schemaVersion) && board.schemaVersion > 19) refuse(FILE_REASONS[4]);
   try { validate(board); if (canonical(board) !== document) refuse(FILE_REASONS[3]); }
   catch { return refuse(FILE_REASONS[3]); }
   const validated = board as Board;

@@ -10,10 +10,12 @@ import { checkTimerFrame, timerSnapshot, timerInteger, type TimerSnapshot, type 
 export { checkTimerFrame, timerSnapshot, timerInteger } from "./timer.ts";
 export type { TimerSnapshot, TimerFrame, TimerAction, TimerCause } from "./timer.ts";
 import * as Y from "yjs";
-import { type BoardV14 } from "nextphase-board-rules/document.ts";
-import { Adapter, type TableOrderHint } from "./document-adapter.ts";
+import { canonical, type BoardV14, type TableItem } from "nextphase-board-rules/document.ts";
+import type { CellAddress } from "nextphase-board-rules/objects/registry.ts";
+import { isTable } from "nextphase-board-rules/objects/registry.ts";
+import { Adapter, guardForPaste, projectedPaste, sameValue, writePaste, type TablePaste, type TableOrderHint } from "./document-adapter.ts";
 import { readLiveBoard } from "./codec.ts";
-import { capture, SharedUndo, type State } from "./undo.ts";
+import { capture, pasteIdentity, SharedUndo, type State } from "./undo.ts";
 import { normalizeText, textProblem, type CommentOperation, type CommentRequest, type CommentThread } from "./comments.ts";
 
 export type Role = "owner" | "editor" | "viewer";
@@ -28,7 +30,12 @@ export type Request = {
   state: "sent" | "received" | "waiting" | "saved" | "refused" | "dropped";
   reason?: string; update: string; text?: string; revision?: number; group?: string; arrivalOf?: string;
   touched: { id: string; generation: string }[]; notKept?: boolean;
+  tablePaste?: TablePaste["mode"];
 };
+type PastePlan = (board: BoardV14) => { before: TableItem; after: TableItem; addresses: readonly CellAddress[] } | string;
+type PendingPaste = { id: string; guard: TablePaste; before: State; after: State; page?: string;
+  previous?: NonNullable<ReturnType<SharedUndo["nextPaste"]>>["step"];
+  finish: (reason: string) => void };
 const outstanding = (request: Request) => ["sent", "received", "waiting"].includes(request.state);
 export type SessionEvent = { kind: string; [key: string]: unknown };
 const sizeOf = (text: string) => new TextEncoder().encode(text).length;
@@ -157,6 +164,7 @@ export class BoardSession<T = unknown> {
   restoreGeneration = 0;
   revision = 0;
   private held?: State;
+  private guarded?: PendingPaste;
   get board() { return this.held?.board ?? readLiveBoard(this.adapter.doc); }
   get doc() { return this.adapter.doc; }
   private constructor(options: SessionOptions<T>) { this.options = options; }
@@ -179,6 +187,10 @@ export class BoardSession<T = unknown> {
   private drop(reason: string) {
     for (const [id, request] of this.requests) if (outstanding(request)) {
       request.state = "dropped"; request.reason = reason; this.cancelDeadline(id);
+    }
+    if (this.guarded) {
+      this.guarded.finish(reason);
+      this.guarded = undefined;
     }
   }
   private endAttempt(event?: SessionEvent, recover=true) {
@@ -286,9 +298,9 @@ export class BoardSession<T = unknown> {
       this.threads.clear(); this.commentsReady = false;
       const rejoined = this.accepted;
       if (rejoined) {
-        this.history.clear();
         if (message.restoreGeneration !== this.restoreGeneration) this.drop("board_restored");
-        else if (message.epoch !== this.epoch || message.role === "viewer") this.drop("access_changed");
+        else if (message.epoch !== this.epoch || message.role === "viewer" || this.guarded && message.role !== this.role) this.drop("access_changed");
+        if (!this.guarded) this.history.clear();
       }
       this.adapter.destroy(); this.adapter = new Adapter();
       if (!rejoined && this.options.clientId !== undefined) this.adapter.doc.clientID = this.options.clientId;
@@ -305,6 +317,7 @@ export class BoardSession<T = unknown> {
       this.held = undefined;
       const board = beforeReplay.board;
       this.recovery = [...this.requests].filter(([, value]) => value.state === "waiting").map(([id, value]) => {
+        if (value.tablePaste) return id;
         if (value.touched.some((object) => !board.objects.some((current) => current.id === object.id) &&
           board.retiredGenerations.includes(object.generation))) value.notKept = true;
         Y.applyUpdate(this.doc, decode(value.update));
@@ -335,6 +348,12 @@ export class BoardSession<T = unknown> {
       if (message.kind === "saved") {
         request!.state = "saved"; request!.revision = message.revision;
         this.cancelDeadline(message.requestId);
+        const pending = this.guarded;
+        if (pending && pending.id === message.requestId) {
+          if (visible) this.history.acceptPaste(pending.before, pending.after, pending.guard, pending.id, pending.page, pending.previous);
+          this.guarded = undefined;
+          pending.finish(visible ? "" : "invalid_update");
+        }
       }
       if (this.held && ![...this.requests.values()].some(outstanding)) {
         this.reloadInvalidBoard();
@@ -359,6 +378,14 @@ export class BoardSession<T = unknown> {
       const reason = message.reason === "restore_changed" ? "board_restored" : ["epoch_changed", "role_too_low"].includes(message.reason) ? "access_changed" : "refused_edit";
       if (request) {
         request.state = "refused"; request.reason = message.reason; this.cancelDeadline(message.requestId);
+        const pending = this.guarded;
+        if (pending && pending.id === message.requestId && reason === "refused_edit") {
+          pending.finish(String(message.reason));
+          this.guarded = undefined;
+          this.recovering = false; this.recovery = [];
+          this.report(message);
+          return;
+        }
         this.drop(reason); this.rejoin();
       }
       else if (message.requestId === undefined &&
@@ -366,6 +393,7 @@ export class BoardSession<T = unknown> {
         this.drop(reason); this.rejoin();
       }
     } else if (message.kind === "resync") {
+      if (this.guarded) return;
       this.change = { origin: "reload" };
       const touched = [...this.requests.values()].filter(outstanding).flatMap((value) => value.touched);
       for (const [id, value] of this.requests) if (value.state === "received") {
@@ -379,7 +407,7 @@ export class BoardSession<T = unknown> {
     this.drop("refused_edit");
     this.rejoin();
   }
-  private applyBoardUpdate(message: { kind: "update" | "saved"; update?: string; connection?: string }) {
+  private applyBoardUpdate(message: { kind: "update" | "saved"; update?: string; connection?: string; requestId?: string }) {
     if (!message.update && !this.held) return true;
     const held = this.held;
     const before = held ?? capture(this.doc);
@@ -392,7 +420,11 @@ export class BoardSession<T = unknown> {
       return false;
     }
     try {
-      this.history.observe(before, after, !held && message.kind === "saved");
+      const pending = this.guarded;
+      if (pending && pending.id === message.requestId && message.kind === "saved") {
+        this.history.observe(pending.before, pending.after, true);
+        this.history.observe(pending.after, after, false);
+      } else this.history.observe(before, after, !held && message.kind === "saved");
     } catch {
       this.held = before;
       this.reloadInvalidBoard();
@@ -452,7 +484,68 @@ export class BoardSession<T = unknown> {
     this.report({ kind: "comment_request", requestId });
     return requestId;
   }
-  private blocked() { return !this.joined || this.recovering || this.held ? "join_required" : this.role === "viewer" ? "role_too_low" : null; }
+  private blocked() { return this.guarded ? "edit_pending" : !this.joined || this.recovering || this.held ? "join_required" : this.role === "viewer" ? "role_too_low" : null; }
+  pasteCells(plan: PastePlan, page?: string, current = () => true): Promise<string> {
+    return this.guardedWrite(board => {
+      const result = plan(board);
+      return typeof result === "string" ? result : guardForPaste(result.before, result.after, result.addresses);
+    }, page, current);
+  }
+  private async guardedWrite(plan: (board: BoardV14) => TablePaste | string, page?: string,
+      current = () => true, previous?: PendingPaste["previous"]): Promise<string> {
+    const startEpoch = this.epoch, startRestore = this.restoreGeneration, startRole = this.role;
+    for (;;) {
+      if (this.epoch !== startEpoch || this.restoreGeneration !== startRestore || this.role !== startRole || !current()) return "selection_changed";
+      const blocked = this.blocked(); if (blocked) return blocked;
+      if ([...this.requests.values()].some(outstanding)) return "edit_pending";
+      const frozen = this.doc, revision = this.revision, vector = Y.encodeStateVector(frozen);
+      const shadow = new Adapter();
+      let before: State, after: State, guard: TablePaste, frame: string, encoded: string;
+      const requestId = crypto.randomUUID();
+      try {
+        Y.applyUpdate(shadow.doc, Y.encodeStateAsUpdate(frozen));
+        before = capture(shadow.doc);
+        const planned = plan(before.board);
+        if (typeof planned === "string") return planned;
+        guard = planned;
+        const table = before.board.objects.find(o => o.id === guard.table);
+        const target = table && isTable(table) ? projectedPaste(table, guard) : null;
+        if (!target) return "changed_by_others";
+        if (sameValue(table, target)) return "paste_no_change";
+        const beforeIdentity = await pasteIdentity(shadow.doc, guard);
+        if (guard.beforeIdentity && guard.beforeIdentity !== beforeIdentity) return "changed_by_others";
+        guard.beforeIdentity = beforeIdentity;
+        const update = writePaste(shadow.doc, guard);
+        if (update === "table_order_limit") return update;
+        if (!update) return "paste_no_change";
+        after = capture(shadow.doc);
+        try { canonical(after.board); } catch { return "document_too_large"; }
+        guard.afterIdentity = await pasteIdentity(shadow.doc, guard);
+        encoded = encode(update);
+        frame = JSON.stringify({ kind: "edit", epoch: startEpoch, requestId, update: encoded,
+          restoreGeneration: startRestore, tablePaste: guard });
+      } catch { return "invalid_update"; }
+      finally { shadow.destroy(); }
+      if (!current()) return "selection_changed";
+      if (this.blocked()) return this.blocked()!;
+      if (this.doc !== frozen || this.revision !== revision || !sameValue(Y.encodeStateVector(this.doc), vector)) continue;
+      if ([...this.requests.values()].some(outstanding)) return "edit_pending";
+      if (sizeOf(frame) > 1048576) return "message_too_large";
+      return new Promise(resolve => {
+        this.guarded = { id: requestId, guard, before, after, page, previous, finish: resolve };
+        this.requests.set(requestId, { state: "sent", update: encoded, text: frame,
+          touched: [{ id: guard.table, generation: guard.generation }], tablePaste: guard.mode });
+        this.report({ kind: "guarded_sending", requestId });
+        if (this.joined) this.sendRequest(requestId);
+      });
+    }
+  }
+  guardedInverse(direction: "undo" | "redo", current?: () => boolean): Promise<string> | undefined {
+    const next = this.history.nextPaste(direction);
+    if (!next) return;
+    return this.guardedWrite(() => this.history.nextPaste(direction)?.step === next.step ? next.guard : "changed_by_others",
+      next.step.page, current, next.step);
+  }
   edit(board: BoardV14, group?: string, movedPages?: readonly string[], page?: string, tableHint?: TableOrderHint, arrivalOf?: string): string {
     const blocked = this.blocked(); if (blocked) return blocked;
     return this.write(board, undefined, group, movedPages, page, tableHint, arrivalOf);
@@ -519,6 +612,7 @@ export class BoardSession<T = unknown> {
   }
   private inverse(direction: "undo" | "redo") {
     const blocked = this.blocked(); if (blocked) return blocked;
+    if (this.history.nextPaste(direction)) return "guarded_inverse_required";
     const board = this.history.take(capture(this.doc), direction);
     return typeof board === "string" ? board : this.write(board, direction, undefined, undefined, this.history.page, this.history.tableHint);
   }
@@ -554,7 +648,7 @@ export class BoardSession<T = unknown> {
   }
   unavailable() {
     if (this.ended) return;
-    this.endAttempt(undefined,false); this.ended = true;
+    this.drop("access_changed"); this.endAttempt(undefined,false); this.ended = true;
     this.requests.clear(); this.commentRequests.clear(); this.threads.clear();
     this.history.clear(); this.present.clear(); this.role = undefined; this.self = undefined;
     this.adapter.destroy(); this.adapter = new Adapter();

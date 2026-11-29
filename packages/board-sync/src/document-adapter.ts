@@ -1,15 +1,179 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as Y from "yjs";
-import { compareKeys, orderWrites, rebalance } from "./order-keys.ts";
+import { between, compareKeys, orderWrites, rebalance } from "./order-keys.ts";
 import { markOf, styleOf, upgrade, type Board, type TableItem } from "nextphase-board-rules/document.ts";
-import { connectorStyleOf, extraValues, hasEnds, hasRectangle, hasText, isMedia, isLink, isVideo, isTable, cellKey, type TableAxis } from "nextphase-board-rules/objects/registry.ts";
+import { connectorStyleOf, extraValues, hasEnds, hasRectangle, hasText, isMedia, isLink, isVideo, isTable, cellKey, cellStyleValues,
+  COLUMN_WIDTH, ROW_HEIGHT, MAX_ROWS, MAX_COLUMNS, TABLE_ID, cellContent, mergeOf, sizeTable, setCell, orderTableEntries,
+  validCellText, type CellAddress, type CellContent, type CellStyleValues, type TableAxis, type TableMerge } from "nextphase-board-rules/objects/registry.ts";
+import { cellMarkOf, segments, validCellMarks } from "nextphase-board-rules/marks.ts";
+import { readCellText } from "./codec.ts";
 export type TableOrderHint = {
   table: string; axis?: TableAxis; moved?: readonly string[];
   orders?: Partial<Record<TableAxis, ReadonlyMap<string, string>>>;
   replaceCells?: ReadonlySet<string>;
 };
 
-function writeText(text: Y.Text, value: string) {
+export type PasteWrite = CellAddress & { before: CellContent | null; after: CellContent | null };
+export type TablePaste = {
+  mode: "paste" | "undo" | "redo"; table: string; generation: string;
+  rowsBefore: string[]; columnsBefore: string[]; rowsAfter: string[]; columnsAfter: string[];
+  merges: TableMerge[]; writes: PasteWrite[]; beforeIdentity: string; afterIdentity: string;
+};
+export const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const axisIds = (table: TableItem, axis: TableAxis) => (axis === "row" ? table.rows : table.columns).map(a => a.id);
+const isId = (value: unknown): value is string => typeof value === "string" && TABLE_ID.test(value);
+const exact = (value: unknown, keys: string[]) => !!value && typeof value === "object" && !Array.isArray(value) &&
+  Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+const idList = (list: unknown, maximum: number): list is string[] => Array.isArray(list) && list.length >= 1 &&
+  list.length <= maximum && list.every(isId) && list.length === new Set(list).size;
+const hasAddress = (rows: readonly string[], columns: readonly string[], at: CellAddress) => rows.includes(at.row) && columns.includes(at.column);
+const prefix = (smaller: string[], larger: string[]) => smaller.every((id, index) => id === larger[index]);
+const validContent = (value: unknown): value is CellContent => {
+  const content = value as CellContent;
+  return exact(value, ["text", "marks"]) && validCellText(content.text) && validCellMarks(content.marks, [...content.text].length);
+};
+const normalizedContent = (value: CellContent | null): CellContent | null =>
+  value && { text: value.text, marks: value.marks.map(cellMarkOf) };
+
+export function pasteGeometry(guard: TablePaste) {
+  const undo = guard.mode === "undo";
+  const rows = undo ? guard.rowsBefore : guard.rowsAfter, columns = undo ? guard.columnsBefore : guard.columnsAfter;
+  const keptRows = undo ? guard.rowsAfter : guard.rowsBefore, keptColumns = undo ? guard.columnsAfter : guard.columnsBefore;
+  return { rows, columns, keptRows, keptColumns, suffixRows: rows.slice(keptRows.length), suffixColumns: columns.slice(keptColumns.length) };
+}
+export function tablePaste(value: unknown): TablePaste | null {
+  const guard = value as TablePaste;
+  if (!exact(value, ["mode", "table", "generation", "rowsBefore", "columnsBefore", "rowsAfter", "columnsAfter",
+      "merges", "writes", "beforeIdentity", "afterIdentity"]) ||
+      !["paste", "undo", "redo"].includes(guard.mode) || !isId(guard.table) || !isId(guard.generation) ||
+      !idList(guard.rowsBefore, MAX_ROWS) || !idList(guard.rowsAfter, MAX_ROWS) ||
+      !idList(guard.columnsBefore, MAX_COLUMNS) || !idList(guard.columnsAfter, MAX_COLUMNS) ||
+      ![guard.beforeIdentity, guard.afterIdentity].every(hash => typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash))) return null;
+  const { rows, columns, keptRows, keptColumns } = pasteGeometry(guard);
+  if (!prefix(keptRows, rows) || !prefix(keptColumns, columns) || new Set([...rows, ...columns]).size !== rows.length + columns.length ||
+      !Array.isArray(guard.merges) || guard.merges.length > Math.floor(keptRows.length * keptColumns.length / 2) ||
+      !Array.isArray(guard.writes) || !guard.writes.length || guard.writes.length > rows.length * columns.length) return null;
+  const index = (at: CellAddress) => rows.indexOf(at.row) * columns.length + columns.indexOf(at.column);
+  let previous = -1;
+  const occupied = new Set<number>();
+  for (const merge of guard.merges) {
+    if (!exact(merge, ["row", "column", "rows", "columns"]) ||
+        !hasAddress(keptRows, keptColumns, merge) || index(merge) <= previous ||
+        !Number.isInteger(merge.rows) || !Number.isInteger(merge.columns) ||
+        merge.rows < 1 || merge.columns < 1 || merge.rows * merge.columns < 2) return null;
+    const r = rows.indexOf(merge.row), c = columns.indexOf(merge.column);
+    if (r + merge.rows > keptRows.length || c + merge.columns > keptColumns.length) return null;
+    for (let i = r; i < r + merge.rows; i++) for (let j = c; j < c + merge.columns; j++) {
+      const at = i * columns.length + j;
+      if (occupied.has(at)) return null;
+      occupied.add(at);
+    }
+    previous = index(merge);
+  }
+  previous = -1;
+  for (const write of guard.writes) {
+    if (!exact(write, ["row", "column", "before", "after"]) || !hasAddress(rows, columns, write) ||
+        index(write) <= previous) return null;
+    const before = hasAddress(guard.rowsBefore, guard.columnsBefore, write), after = hasAddress(guard.rowsAfter, guard.columnsAfter, write);
+    if (!(before ? validContent(write.before) : write.before === null) ||
+        !(after ? validContent(write.after) : write.after === null)) return null;
+    previous = index(write);
+  }
+  return { ...guard, merges: guard.merges.map(({ row, column, rows, columns }) => ({ row, column, rows, columns })),
+    writes: guard.writes.map(({ row, column, before, after }) => ({
+      row, column, before: normalizedContent(before), after: normalizedContent(after),
+    })) };
+}
+
+export function guardForPaste(before: TableItem, after: TableItem, addresses: readonly CellAddress[]): TablePaste {
+  const rowsBefore = axisIds(before, "row"), columnsBefore = axisIds(before, "column");
+  const rowsAfter = axisIds(after, "row"), columnsAfter = axisIds(after, "column");
+  const order = (at: CellAddress) => rowsAfter.indexOf(at.row) * columnsAfter.length + columnsAfter.indexOf(at.column);
+  const writes = addresses.map(at => ({ row: at.row, column: at.column,
+    before: hasAddress(rowsBefore, columnsBefore, at) ? cellContent(before, at) : null, after: cellContent(after, at) }))
+    .sort((a, b) => order(a) - order(b));
+  return { mode: "paste", table: before.id, generation: before.generation, rowsBefore, columnsBefore, rowsAfter, columnsAfter,
+    merges: [...before.merges].sort((a, b) => order(a) - order(b)), writes, beforeIdentity: "", afterIdentity: "" };
+}
+
+export function projectedPaste(before: TableItem, guard: TablePaste): TableItem | null {
+  if (before.generation !== guard.generation || !sameValue(axisIds(before, "row"), guard.rowsBefore) ||
+      !sameValue(axisIds(before, "column"), guard.columnsBefore) || !sameValue(guardForPaste(before, before, []).merges, guard.merges)) return null;
+  const { suffixRows, suffixColumns } = pasteGeometry(guard);
+  const onSuffix = (at: CellAddress) => suffixRows.includes(at.row) || suffixColumns.includes(at.column);
+  const writes = new Set(guard.writes.map(cellKey));
+  if (guard.mode === "undo" && (before.cellStyles.some(onSuffix) ||
+      before.cells.some(at => onSuffix(at) && !writes.has(cellKey(at))) ||
+      before.rows.some(row => suffixRows.includes(row.id) && row.height !== ROW_HEIGHT) ||
+      before.columns.some(column => suffixColumns.includes(column.id) && column.width !== COLUMN_WIDTH))) return null;
+  const hasAfter = (at: CellAddress) => hasAddress(guard.rowsAfter, guard.columnsAfter, at);
+  const restore = <Entry extends { id: string }>(existing: Entry[], ids: string[], fresh: (id: string) => Entry) =>
+    ids.map(id => existing.find(entry => entry.id === id) ?? fresh(id));
+  let after = sizeTable({ ...before, rows: restore(before.rows, guard.rowsAfter, id => ({ id, height: ROW_HEIGHT })),
+    columns: restore(before.columns, guard.columnsAfter, id => ({ id, width: COLUMN_WIDTH })),
+    cells: before.cells.filter(hasAfter), cellStyles: before.cellStyles.filter(hasAfter) });
+  for (const write of guard.writes) {
+    const merge = mergeOf(before, write);
+    if (merge && cellKey(merge) !== cellKey(write) ||
+        !sameValue(write.before && cellContent(before, write), normalizedContent(write.before))) return null;
+    if (write.after) after = setCell(after, write, write.after.text, write.after.marks);
+  }
+  return orderTableEntries(after);
+}
+
+export function pasteOrders(map: Y.Map<Y.Map<unknown>>, kept: string[], suffix: string[]) {
+  let last = kept.length ? map.get(kept.at(-1)!)?.get("order") as string | undefined : undefined;
+  const orders = new Map<string, string>();
+  for (const id of suffix) {
+    last = between(last);
+    if (!last) return null;
+    orders.set(id, last);
+  }
+  return orders;
+}
+
+// Stage only the guarded units. The ordinary adapter may initialize or prune
+// unrelated intersections and may rebalance axes, which paste cannot do.
+export function writePaste(doc: Y.Doc, guard: TablePaste): Uint8Array | "table_order_limit" | null {
+  const table = doc.getMap<Y.Map<unknown>>("objects").get(guard.table)!;
+  const rowMap = table.get("rowMap") as Y.Map<Y.Map<unknown>>, columnMap = table.get("columnMap") as Y.Map<Y.Map<unknown>>;
+  const cells = table.get("cells") as Y.Map<Y.Text>;
+  const { rows, columns, keptRows, keptColumns, suffixRows, suffixColumns } = pasteGeometry(guard);
+  const undo = guard.mode === "undo";
+  const rowOrders = pasteOrders(rowMap, keptRows, undo ? [] : suffixRows);
+  const columnOrders = pasteOrders(columnMap, keptColumns, undo ? [] : suffixColumns);
+  if (!rowOrders || !columnOrders) return "table_order_limit";
+  let update: Uint8Array | null = null;
+  const captureUpdate = (value: Uint8Array) => { update = value; };
+  doc.on("update", captureUpdate);
+  try {
+    doc.transact(() => {
+      for (const [id, order] of rowOrders) rowMap.set(id, new Y.Map<unknown>([["height", ROW_HEIGHT], ["order", order]]));
+      for (const [id, order] of columnOrders) columnMap.set(id, new Y.Map<unknown>([["width", COLUMN_WIDTH], ["order", order]]));
+      if (undo) {
+        for (const id of suffixRows) rowMap.delete(id);
+        for (const id of suffixColumns) columnMap.delete(id);
+      }
+      for (const row of rows) for (const column of columns) {
+        if (keptRows.includes(row) && keptColumns.includes(column)) continue;
+        const key = cellKey({ row, column });
+        if (undo) cells.delete(key);
+        else cells.set(key, new Y.Text());
+      }
+      for (const write of guard.writes) {
+        if (!write.after || sameValue(normalizedContent(write.before), normalizedContent(write.after))) continue;
+        const key = cellKey(write);
+        let text = cells.get(key);
+        if (!text && !write.after.text) continue;
+        if (!text) { text = new Y.Text(); cells.set(key, text); }
+        writeCellText(text, write.after);
+      }
+    });
+  } finally { doc.off("update", captureUpdate); }
+  return update;
+}
+
+function writeText(text: Y.Text, value: string, insert?: (offset: number, end: number) => void) {
   const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
   const old = [...segmenter.segment(text.toString())].map((part) => part.segment);
   const next = [...segmenter.segment(value)].map((part) => part.segment);
@@ -21,7 +185,38 @@ function writeText(text: Y.Text, value: string) {
   const removed = old.slice(start, old.length - end).join("").length;
   if (removed) text.delete(offset, removed);
   const inserted = next.slice(start, next.length - end).join("");
-  if (inserted) text.insert(offset, inserted);
+  if (inserted) {
+    if (insert) insert(offset, offset + inserted.length);
+    else text.insert(offset, inserted);
+  }
+}
+
+const cellAttributes = ["bold", "strike", "color", "link"] as const;
+const plain: CellContent = { text: "", marks: [] };
+export function writeCellText(text: Y.Text, content: CellContent) {
+  const desired = segments(content.text, content.marks);
+  if (text.toString() !== content.text) writeText(text, content.text, (start, end) => {
+    let from = 0;
+    for (const { text: segment, ...attrs } of desired) {
+      const left = Math.max(start, from), right = Math.min(end, from + segment.length);
+      if (left < right) text.insert(left, segment.slice(left - from, right - from), attrs);
+      from += segment.length;
+      if (from >= end) break;
+    }
+  });
+  const actual = text.toDelta() as { insert: string; attributes?: Record<string, unknown> }[];
+  let offset = 0, i = 0, remaining = actual[0]?.insert.length ?? 0;
+  for (const { text: segment, ...attrs } of desired) {
+    for (let left = segment.length; left > 0;) {
+      const size = Math.min(left, remaining);
+      const before = actual[i].attributes ?? {};
+      const changes = Object.fromEntries(cellAttributes.flatMap(key =>
+        before[key] === attrs[key] ? [] : [[key, attrs[key] ?? null]]));
+      if (Object.keys(changes).length) text.format(offset, size, changes);
+      offset += size; left -= size; remaining -= size;
+      if (!remaining) remaining = actual[++i]?.insert.length ?? 0;
+    }
+  }
 }
 
 function writeAxis<K extends "width" | "height">(map: Y.Map<Y.Map<unknown>>, values: ({ id: string } & Record<K, number>)[],
@@ -55,28 +250,39 @@ function writeTable(map: Y.Map<unknown>, table: TableItem, changed: boolean, hin
   };
   const columnMap = child<Y.Map<unknown>>("columnMap"), rowMap = child<Y.Map<unknown>>("rowMap"), cells = child<Y.Text>("cells");
   const mergeMap = child<{ rows: number; columns: number }>("mergeMap");
+  const cellStyleMap = child<CellStyleValues>("cellStyleMap");
+  const styles = new Map(table.cellStyles.map(style => [cellKey(style), cellStyleValues(style)]));
+  const stylesChanged = cellStyleMap.size !== styles.size ||
+    [...styles].some(([key, value]) => JSON.stringify(cellStyleMap.get(key)) !== JSON.stringify(value));
   const merges = new Map(table.merges.map(merge => [cellKey(merge), { rows: merge.rows, columns: merge.columns }]));
   const mergesChanged = mergeMap.size !== merges.size ||
     [...merges].some(([key, value]) => JSON.stringify(mergeMap.get(key)) !== JSON.stringify(value));
-  const desired = new Map(table.cells.map(c => [cellKey(c), c.text]));
+  const desired = new Map(table.cells.map(c => [cellKey(c), { text: c.text, marks: c.marks }]));
   const live = new Set(table.rows.flatMap(row => table.columns.map(column => cellKey({ row: row.id, column: column.id }))));
   const axisChanged = <K extends "width" | "height">(axis: Y.Map<Y.Map<unknown>>, entries: ({ id: string } & Record<K, number>)[], size: K) =>
     axis.size !== entries.length || [...axis].sort(([a, x], [b, y]) => compareKeys(String(x.get("order")), String(y.get("order"))) || compareKeys(a, b))
       .some(([id, entry], i) => id !== entries[i].id || entry.get(size) !== entries[i][size]);
-  if (!changed && !placeChanged && !styleChanged && !mergesChanged && !axisChanged(columnMap, table.columns, "width") &&
-      !axisChanged(rowMap, table.rows, "height") && !hint && [...live].every(key => (cells.get(key)?.toString() ?? "") === (desired.get(key) ?? ""))) return;
+  const cellChanged = (key: string) => {
+    const cell = cells.get(key);
+    return JSON.stringify(cell ? readCellText(cell, true) : plain) !== JSON.stringify(desired.get(key) ?? plain);
+  };
+  if (!changed && !placeChanged && !styleChanged && !stylesChanged && !mergesChanged && !axisChanged(columnMap, table.columns, "width") &&
+      !axisChanged(rowMap, table.rows, "height") && !hint && ![...live].some(cellChanged)) return;
   writeAxis(columnMap, table.columns, "width", hint?.axis === "column" ? hint.moved : undefined, hint?.orders?.column);
   writeAxis(rowMap, table.rows, "height", hint?.axis === "row" ? hint.moved : undefined, hint?.orders?.row);
   for (const key of mergeMap.keys()) if (!merges.has(key)) mergeMap.delete(key);
   for (const [key, value] of merges) {
     if (JSON.stringify(mergeMap.get(key)) !== JSON.stringify(value)) mergeMap.set(key, value);
   }
+  for (const key of cellStyleMap.keys()) if (!styles.has(key)) cellStyleMap.delete(key);
+  for (const [key, value] of styles) {
+    if (JSON.stringify(cellStyleMap.get(key)) !== JSON.stringify(value)) cellStyleMap.set(key, value);
+  }
   for (const key of cells.keys()) if (!live.has(key) || hint?.replaceCells?.has(key)) cells.delete(key);
   for (const key of live) {
     let text = cells.get(key);
     if (!text) { text = new Y.Text(); cells.set(key, text); }
-    const value = desired.get(key) ?? "";
-    if (text.toString() !== value) writeText(text, value);
+    if (cellChanged(key)) writeCellText(text, desired.get(key) ?? plain);
   }
 }
 

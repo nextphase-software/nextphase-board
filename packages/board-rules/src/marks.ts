@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+import { COLORS } from "./styles.ts";
+import type { CellMark } from "./objects/table.ts";
+import { linkAddress } from "./text-link.ts";
 export const FLAGS = ["bold", "italic", "strike"] as const;
 export type Flag = typeof FLAGS[number];
 export const FLAG_LABELS: Record<Flag, string> = {
   bold: "Bold", italic: "Italic", strike: "Strikethrough",
 };
 export type Mark = { start: number; end: number; bold?: true; italic?: true; strike?: true; link?: string };
+export type { CellMark } from "./objects/table.ts";
 export type TextSelection = { id: string; start: number; end: number };
 
 function mask(mark: Pick<Mark, Flag>): number {
@@ -17,20 +21,22 @@ function flags(bits: number): Pick<Mark, Flag> {
     ...(bits & 4 ? { strike: true as const } : {}),
   };
 }
-type Format = { bits: number; link?: string };
-const equal = (a: Format, b: Format) => a.bits === b.bits && a.link === b.link;
-const formatOf = (mark: Mark): Format => ({ bits: mask(mark), link: Object.hasOwn(mark, "link") ? mark.link : undefined });
-function values({ bits, link }: Format): Pick<Mark, Flag | "link"> {
-  return { ...flags(bits), ...(link === undefined ? {} : { link }) };
+type Format = { bits: number; color?: CellMark["color"]; link?: string };
+const equal = (a: Format, b: Format) => a.bits === b.bits && a.link === b.link && a.color === b.color;
+const formatOf = (mark: Mark & Pick<CellMark, "color">): Format => ({ bits: mask(mark),
+  color: Object.hasOwn(mark, "color") ? mark.color : undefined, link: Object.hasOwn(mark, "link") ? mark.link : undefined });
+function values({ bits, color, link }: Format): Pick<Mark, Flag | "link"> & Pick<CellMark, "color"> {
+  return { ...flags(bits), ...(color === undefined ? {} : { color }), ...(link === undefined ? {} : { link }) };
 }
-function coverage(marks: readonly Mark[], length: number): Format[] {
+function coverage(marks: readonly (Mark & Pick<CellMark, "color">)[], length: number): Format[] {
   const points = Array.from({ length }, (): Format => ({ bits: 0 }));
   for (const mark of marks) {
-    const { bits, link } = formatOf(mark);
+    const { bits, color, link } = formatOf(mark);
     for (let i = Math.max(0, mark.start); i < Math.min(length, mark.end); i++) {
       const point = points[i];
       if (!point) continue;
       point.bits |= bits;
+      if (color !== undefined) point.color = color;
       if (link !== undefined) point.link = link;
     }
   }
@@ -41,10 +47,38 @@ function spans(points: readonly Format[]): Mark[] {
   for (let start = 0; start < points.length;) {
     let end = start + 1;
     while (end < points.length && equal(points[end], points[start])) end++;
-    if (points[start].bits || points[start].link !== undefined) result.push({ start, end, ...values(points[start]) });
+    if (points[start].bits || points[start].link !== undefined || points[start].color !== undefined)
+      result.push({ start, end, ...values(points[start]) });
     start = end;
   }
   return result;
+}
+export function cellMarkOf({ start, end, bold, strike, color, link }: CellMark): CellMark {
+  return { start, end, ...(bold ? { bold } : {}), ...(strike ? { strike } : {}),
+    ...(color === undefined ? {} : { color }), ...(link === undefined ? {} : { link }) };
+}
+export function validCellMarks(value: unknown, length: number): value is CellMark[] {
+  if (!Array.isArray(value) || value.length > 1000) return false;
+  let previous: CellMark | undefined;
+  for (const mark of value) {
+    if (!mark || typeof mark !== "object" || Array.isArray(mark) ||
+        !Object.hasOwn(mark, "start") || !Object.hasOwn(mark, "end") ||
+        !Number.isInteger(mark.start) || !Number.isInteger(mark.end) ||
+        mark.start < 0 || mark.end <= mark.start || mark.end > length ||
+        Object.keys(mark).some(key => !["start", "end", "bold", "strike", "color", "link"].includes(key)) ||
+        Object.keys(mark).length < 3 ||
+        ["bold", "strike"].some(flag => Object.hasOwn(mark, flag) && mark[flag] !== true) ||
+        Object.hasOwn(mark, "color") && !COLORS.some(color => color.name === mark.color)) return false;
+    if (Object.hasOwn(mark, "link")) {
+      if (typeof mark.link !== "string") return false;
+      const address = linkAddress(mark.link);
+      if (!address.ok || address.href !== mark.link) return false;
+    }
+    if (previous && (mark.start < previous.end ||
+        mark.start === previous.end && equal(formatOf(mark), formatOf(previous)))) return false;
+    previous = mark;
+  }
+  return true;
 }
 export function validMarks(value: unknown, length: number): value is Mark[] {
   if (!Array.isArray(value) || value.length > 1000) return false;
@@ -86,7 +120,7 @@ export function formattedRange(marks: readonly Mark[], length: number, start: nu
 export function codePointOffset(text: string, unit: number): number {
   return Array.from(text.slice(0, unit)).length;
 }
-export function segments(text: string, marks: readonly Mark[]): ({ text: string } & Pick<Mark, Flag | "link">)[] {
+export function segments(text: string, marks: readonly (Mark & Pick<CellMark, "color">)[]): ({ text: string } & ReturnType<typeof values>)[] {
   const chars = Array.from(text), points = coverage(marks, chars.length);
   const result: ReturnType<typeof segments> = [];
   for (let start = 0; start < chars.length;) {
@@ -96,6 +130,51 @@ export function segments(text: string, marks: readonly Mark[]): ({ text: string 
     start = end;
   }
   return result;
+}
+export function setCellMark<K extends keyof Omit<CellMark, "start" | "end">>(
+  marks: readonly CellMark[], text: string, start: number, end: number, key: K, value: CellMark[K],
+): CellMark[] {
+  const points = coverage(marks, Array.from(text).length);
+  ({ start, end } = graphemeRange(text, start, end));
+  for (let i = start; i < end; i++) {
+    const point = points[i];
+    points[i] = formatOf({ start: i, end: i + 1, ...values(point), [key]: value });
+  }
+  return spans(points);
+}
+export function graphemeRange(text: string, start: number, end: number) {
+  if (typeof Intl === "undefined" || typeof Intl.Segmenter !== "function") return { start, end };
+  let offset = 0;
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)) {
+    const next = offset + Array.from(segment).length;
+    if (offset < start && start < next) start = offset;
+    if (offset < end && end < next) end = next;
+    if (next >= end) break;
+    offset = next;
+  }
+  return { start, end };
+}
+export function remapCellMarks(marks: readonly CellMark[], before: string, after: string, edit?: { start: number; end: number }): CellMark[] {
+  if (!marks.length) return [];
+  const old = Array.from(before), next = Array.from(after), points = coverage(marks, old.length);
+  if (before === after) return spans(points);
+  let start = 0, suffix = 0;
+  if (edit && Number.isInteger(edit.start) && Number.isInteger(edit.end) &&
+      edit.start >= 0 && edit.end >= edit.start && edit.end <= old.length &&
+      next.length >= edit.start + old.length - edit.end &&
+      old.slice(0, edit.start).every((c, i) => c === next[i]) &&
+      old.slice(edit.end).every((c, i) => c === next[next.length - (old.length - edit.end) + i])) {
+    start = edit.start; suffix = old.length - edit.end;
+  } else {
+    while (start < old.length && start < next.length && old[start] === next[start]) start++;
+    while (suffix < old.length - start && suffix < next.length - start &&
+      old[old.length - 1 - suffix] === next[next.length - 1 - suffix]) suffix++;
+  }
+  const preceding = points[start - 1], following = points[old.length - suffix];
+  const format = { bits: preceding?.bits ?? 0, color: preceding?.color,
+    link: preceding?.link === following?.link ? preceding?.link : undefined };
+  return spans([...points.slice(0, start), ...Array<Format>(next.length - start - suffix).fill(format),
+    ...points.slice(old.length - suffix)]);
 }
 export function remap(marks: readonly Mark[], before: string, after: string, edit?: { start: number; end: number }): Mark[] {
   if (!marks.length) return [];

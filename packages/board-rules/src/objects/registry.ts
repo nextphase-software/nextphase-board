@@ -18,7 +18,7 @@ import { mindNode, type MindNodeKeys } from "./mind-node.ts";
 export * from "./mind-node.ts";
 import { tape, type TapeKeys } from "./tape.ts";
 export * from "./tape.ts";
-import { table, type TableKeys } from "./table.ts";
+import { table, type StoredTableKeys } from "./table.ts";
 export * from "./table.ts";
 export type Rectangle = { x: number; y: number; width: number; height: number };
 
@@ -86,7 +86,7 @@ export const linkType = () => link;
 export const videoType = () => video;
 export function isMindNode<T extends { type: string }>(o: T): o is T & MindNodeKeys & Rectangle & { type: typeof mindNode.type } { return o.type === mindNode.type; }
 export function isTape<T extends { type: string }>(o: T): o is T & TapeKeys & Rectangle & { type: typeof tape.type } { return o.type === tape.type; }
-export function isTable<T extends { type: string }>(o: T): o is T & TableKeys & Rectangle & { type: typeof table.type } { return o.type === table.type; }
+export function isTable<T extends { type: string }>(o: T): o is T & StoredTableKeys & Rectangle & { type: typeof table.type } { return o.type === table.type; }
 export const tapeType = () => tape;
 export const keepsProportions = (o: { type: string }) => hasPoints(o) || isMedia(o);
 export const imageType = () => image;
@@ -111,7 +111,8 @@ export function extraValues<T extends { type: string } & Partial<ShapeKeys & End
 }
 export function objectKeys(type: string, version: number): string[] {
   const record = objectType(type);
-  if ("savedKeys" in record) return record.savedKeys.filter((key) => (version >= 13 || key !== "page") && (version >= 18 || key !== "merges"));
+  if ("savedKeys" in record) return record.savedKeys.filter((key) => (version >= 13 || key !== "page") &&
+    (version >= 18 || key !== "merges") && (version >= 19 || key !== "cellStyles"));
   return ["id", "generation", "type", ...(version >= 13 ? ["page"] : []), "text", ...(version >= 2 ? ["color", "textSize", "align"] : []),
     ...(version >= 3 ? ["group"] : []), ...(version >= 4 ? ["marks"] : []),
     ...(version >= 5 ? ["section"] : []), ...(version >= 6 ? objectType(type).extraKeys.filter((key) => version >= 9 || !CONNECTOR_STYLE_KEYS.includes(key as keyof ConnectorStyle)) : []),

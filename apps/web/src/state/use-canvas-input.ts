@@ -35,6 +35,7 @@ type Input = {
   tableSelection?: TableSelection;
   chooseTable: (selection: TableSelection, table: TableItem) => void;
   tableGeometry: {
+    commitCell?: () => boolean;
     editCell: (table: TableItem, at: CellAddress) => void;
     resizedTableBorder: (table: TableItem, border: TableBorder, start: TableLayout, delta: number) => TableItem;
   };
@@ -215,7 +216,7 @@ export function useCanvasInput({
       e.preventDefault(); e.stopPropagation(); tidy?.start({readOnly,composing,pointerGesture:busy,invalidObjectText}); return;
     }
     if (e.key === "Escape" && (drag.current?.drawing || tapeEnd.current)) { e.preventDefault(); e.stopPropagation(); cancel(); return; }
-    if (!readOnly && tableKeys(e)) return;
+    if (tableKeys(e)) return;
     const drawTool = drawingKey(e.key, e.shiftKey);
     if (drawTool && !readOnly && !inline && !textEditing && !busy && !drag.current && !e.nativeEvent.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault(); e.stopPropagation(); setTool(drawTool); return;
@@ -284,6 +285,7 @@ export function useCanvasInput({
       }
     }
     if(voting?.pointerDown(e,hitObject(displayedObjects,p,view.z))){scene.current?.focus();e.currentTarget.setPointerCapture(e.pointerId);e.preventDefault();return;}
+    if (inline && selectedTable && tableGeometry?.commitCell?.() === false) { e.preventDefault(); return; }
     finishTextSession();
     if (inline && selectedTable) setInline(false);
     if (tool === table.tool && !readOnly) {
@@ -323,7 +325,7 @@ export function useCanvasInput({
       const hit = how && hitObject(displayedObjects, p, view.z);
       const cell = hit && hit.id === selectedTable.id ? hitCell(selectedTable, selectedTable.tableLayout, p) : undefined;
       if (cell) {
-        chooseTable(chooseCell(selectedTable, tableSelection, cell, readOnly ? undefined : how), selectedTable);
+        chooseTable(chooseCell(selectedTable, tableSelection, cell, how), selectedTable);
         scene.current?.focus(); e.preventDefault(); return;
       }
     }

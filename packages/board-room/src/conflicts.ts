@@ -51,7 +51,7 @@ export function promote(before: Y.Doc, candidate: Y.Doc, update: Uint8Array): bo
       if (!item || item.deleted || item.parent !== candidate.getMap("objects") &&
         (!(pages instanceof Y.Map) || item.parent !== pages || !["name", "order"].includes(key)) &&
         !liveTableEntry(parent, candidate.getMap("objects"), key) &&
-        (item.parentSub !== "mergeMap" || !liveTableMap(parent, candidate.getMap("objects")))) continue;
+        (!["mergeMap", "cellStyleMap"].includes(item.parentSub ?? "") || !liveTableMap(parent, candidate.getMap("objects")))) continue;
     }
     const content = struct.content.getContent();
     if (!content.length || struct.content instanceof Y.ContentType) continue;

@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { add, type Board as SavedBoard, type BoardV14 as Board, type ItemV14 as Item, type TableItem, validText } from "nextphase-board-rules/document.ts";
+import { add, canonical, type Board as SavedBoard, type BoardV14 as Board, type ItemV14 as Item, type TableItem, validText } from "nextphase-board-rules/document.ts";
 import { neededHeight, savedHeight } from "../geometry";
 import { moveWithMembers, placeObject } from "../sections";
-import { isLink, isTape, isTable, cellText, setCell, validCellText, resizeAxis, scaleTable, type CellAddress, objectType, rectangleType, hasText, keepsProportions, hasRectangle, creationValues, typeForTool, isMindNode, type ShapePaint } from "nextphase-board-rules/objects/registry.ts";
+import { isLink, isTape, isTable, cellContent, cellStyle, setCell, validCellText, resizeAxis, scaleTable, type CellAddress, objectType, rectangleType, hasText, keepsProportions, hasRectangle, creationValues, typeForTool, isMindNode, type ShapePaint } from "nextphase-board-rules/objects/registry.ts";
 import { detach, dragPreview, outerSide, reparent, starterMap, type MeasureNode, type Side } from "../mind-map";
 import { resizeObject, resizeSet, type Corner, type Rectangle } from "../resize";
 import { resizeWithStrokes } from "../strokes";
-import { remap } from "nextphase-board-rules/marks.ts";
+import { remap, remapCellMarks } from "nextphase-board-rules/marks.ts";
 import { textUnits } from "nextphase-board-rules/styles.ts";
 
 import type { NodeDrop, ResizeStart } from "../gesture";
 
 import type { TableOrderHint } from "nextphase-board-sync/document-adapter.ts";
 import { boundTable, cellBox, TABLE_INSET, tableCorner, type CellSelection, type TableBorder, type MeasureCell, type TableLayout } from "../table";
-import { rebaseComposition, type TableEntry } from "../table";
+import { TABLE_LIMIT_WORDS, type TableEntry } from "../table";
+import { setTableCellStyle } from "../table-format";
 
 type Input = {
   tableEntry: TableEntry;
@@ -25,7 +26,7 @@ type Input = {
   page: string;
   shapeSession: { paint: RefObject<ShapePaint> };
   model: RefObject<Board>;
-  commit: (input: SavedBoard, recordObject?: boolean, orderIds?: readonly string[], opens?: string, movedPages?: readonly string[], tableHint?: TableOrderHint) => void;
+  commit: (input: SavedBoard, recordObject?: boolean, orderIds?: readonly string[], opens?: string, movedPages?: readonly string[], tableHint?: TableOrderHint) => Board | undefined;
   beginTextSession: (item: Item | undefined) => void;
   finishTextSession: () => void;
   setDrafts: Dispatch<SetStateAction<Record<string, string>>>;
@@ -114,35 +115,52 @@ export function useGeometryEdits({
   }
   function editCell(table: TableItem, at: CellAddress) {
     if (readOnly || busy || composing) return;
+    if (tableEntry.current.current && !tableEntry.commit.current()) return;
     const layout = objectLayouts.get(table.id)?.table, box = layout && cellBox(table, layout, at);
     if (!box) return;
     const cell: CellSelection = { kind: "cell", id: table.id, ...at };
     finishTextSession();
     chooseTable(cell, table);
     revealCell({ x: box.x + TABLE_INSET, y: box.y + TABLE_INSET, width: box.width - 2 * TABLE_INSET, height: box.height - 2 * TABLE_INSET });
-    setPanel(""); tableEntry.setDraft({ cell, text: cellText(table, at) }); setInline(true);
+    const live = model.current.objects.find(o => o.id === table.id);
+    if (!live || !isTable(live)) return;
+    tableEntry.range.current = undefined;
+    setPanel(""); tableEntry.setDraft({ cell, ...cellContent(live, at), style: {} }); setInline(true);
   }
-  function changeCell(value: string, composingNow = composing) {
-    const draft = tableEntry.draft;
-    const table = model.current.objects.find(o => o.id === draft?.cell.id);
-    if (!draft || !table || !isTable(table) || readOnly) return;
-    tableEntry.setDraft({ ...draft, text: value });
-    if (!composingNow && validCellText(value)) {
-      const updated = setCell(table, draft.cell, value);
-      if (updated === table) return;
-      beginTextSession(table);
-      commit({ ...model.current, objects: model.current.objects.map(o => o.id === table.id ? growTableRows(updated) : o) });
-    }
+  function changeCell(value: string) {
+    const draft = tableEntry.current.current;
+    if (!draft || readOnly || value === draft.text) return;
+    const edit = tableEntry.editRange.current;
+    tableEntry.editRange.current = undefined;
+    tableEntry.setDraft({ ...draft, text: value, marks: remapCellMarks(draft.marks, draft.text, value, edit) });
+    if (validCellText(draft.text) && !validCellText(value)) setMessage(TABLE_LIMIT_WORDS);
   }
-  function finishCellComposition(value: string, inserted: string) {
-    const composition = tableEntry.composition.current, draft = tableEntry.draft;
+  function finishCellComposition(value: string, _inserted: string) {
     tableEntry.composition.current = null;
-    const live = model.current.objects.find(o => o.id === draft?.cell.id);
-    if (!draft || !live || !isTable(live)) return;
-    if (!composition?.changed) { changeCell(value, false); return; }
-    const result = rebaseComposition(composition.base, cellText(live, draft.cell), composition.offset, inserted);
-    changeCell(result.text, false);
-    requestAnimationFrame(() => editor.current?.setSelectionRange(result.caret, result.caret));
+    changeCell(value);
+  }
+  function commitCell() {
+    const draft = tableEntry.current.current;
+    if (!draft) return true;
+    if (readOnly || composing || tableEntry.composition.current) return false;
+    if (!validCellText(draft.text)) { setMessage(TABLE_LIMIT_WORDS); editor.current?.focus(); return false; }
+    const board = model.current, table = board.objects.find(o => o.id === draft.cell.id);
+    if (!table || !isTable(table)) return false;
+    const content = cellContent(table, draft.cell);
+    let next = setCell(table, draft.cell, draft.text, draft.marks);
+    next = setTableCellStyle(next, draft.cell, { ...cellStyle(table, draft.cell), ...draft.style });
+    if (next === table) return true;
+    if (content.text !== draft.text) next = growTableRows(next);
+    try {
+      const candidate = { ...board, objects: board.objects.map(o => o.id === table.id ? next : o) };
+      canonical(candidate);
+      return !!commit(candidate, true);
+    } catch (error) { setMessage(String(error)); editor.current?.focus(); return false; }
+  }
+  if (tableEntry) {
+    tableEntry.editor.current = editor?.current ?? null;
+    tableEntry.openCell.current = editCell;
+    tableEntry.commit.current = commitCell;
   }
   function resizedTableBorder(table: TableItem, border: TableBorder, start: TableLayout, delta: number) {
     const axis = border.axis, row = axis === "row";
@@ -214,7 +232,7 @@ export function useGeometryEdits({
     if (start.length) commit(resizedBoard("se", start, dx, dy, false), true);
   }
   return {
-    tableGeometry: { editCell, changeCell, finishCellComposition, resizedTableBorder }, commitText, changeText, create, movedBoard, move, resizeStart,
+    tableGeometry: { editCell, changeCell, finishCellComposition, resizedTableBorder, commitCell }, commitText, changeText, create, movedBoard, move, resizeStart,
     resizeStillValid, resizedBoard, resizeBy,
   };
 }

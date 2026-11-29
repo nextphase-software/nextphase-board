@@ -2,25 +2,55 @@
 import * as Y from "yjs";
 import { canonical, freshIdentifier, validate, type BoardV14, type ItemV14 } from "nextphase-board-rules/document.ts";
 import { checkTransition } from "nextphase-board-rules/transition.ts";
-import { hasEnds, isLink, isMindNode, isTable, sizeTable, setCell, cellKey, type TableAxis, type TableMerge } from "nextphase-board-rules/objects/registry.ts";
-import { readLiveBoard } from "./codec.ts";
+import { hasEnds, isLink, isMindNode, isTable, orderTableEntries, sizeTable, setCell, cellKey, type CellContent, type CellStyleValues, type TableAxis, type TableMerge } from "nextphase-board-rules/objects/registry.ts";
+import { readCellText, readLiveBoard } from "./codec.ts";
 
 import type { TableItem } from "nextphase-board-rules/document.ts";
-import type { TableOrderHint } from "./document-adapter.ts";
+import { pasteGeometry, type TableOrderHint, type TablePaste } from "./document-adapter.ts";
 import { compareKeys } from "./order-keys.ts";
 type Unit = { value: unknown; identity: string };
 export type State = { board: BoardV14; units: Map<string, Map<string, Unit>> };
 type Entry = { id: string; key: string; before: unknown; after: unknown; guard: string; live: boolean };
-type Step = Entry[] & { page?: string; table?: string; tableIdentities?: Map<string, string> };
+type Step = Entry[] & { page?: string; table?: string; tableIdentities?: Map<string, string>; paste?: { guard: TablePaste; requestId: string } };
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const identity = (item: Y.Item | null | undefined) => item ? `${item.id.client}:${item.id.clock}` : "absent";
 
 function textIdentity(text: Y.Text) {
-  const parts: string[] = [];
+  const intervals: { client: number; clock: number; length: number; deleted: boolean }[] = [];
   for (let item = text._start; item; item = item.right) {
-    parts.push(`${identity(item)}:${item.length}:${item.deleted}`);
+    const { client, clock } = item.id, { length, deleted } = item, previous = intervals.at(-1);
+    if (previous && previous.client === client && previous.clock + previous.length === clock && previous.deleted === deleted) previous.length += length;
+    else intervals.push({ client, clock, length, deleted });
   }
-  return parts.join("|");
+  return intervals.map(({ client, clock, length, deleted }) => `${client}:${clock}:${length}:${deleted}`).join("|");
+}
+export async function pasteIdentity(doc: Y.Doc, guard: TablePaste) {
+  const table = doc.getMap<Y.Map<unknown>>("objects").get(guard.table);
+  const rows = table?.get("rowMap") as Y.Map<Y.Map<unknown>> | undefined;
+  const columns = table?.get("columnMap") as Y.Map<Y.Map<unknown>> | undefined;
+  const cells = table?.get("cells") as Y.Map<Y.Text> | undefined;
+  const styles = table?.get("cellStyleMap") as Y.Map<unknown> | undefined;
+  const geometry = pasteGeometry(guard);
+  const state = (item: Y.Item | undefined) => item ? [identity(item), item.deleted] : "absent";
+  const axis = (map: typeof rows, id: string, size: "height" | "width") => {
+    const entry = map?.get(id);
+    return [state(map?._map.get(id)), state(entry?._map.get(size)), state(entry?._map.get("order"))];
+  };
+  const cell = (key: string) => {
+    const text = cells?.get(key);
+    return [state(cells?._map.get(key)), text ? textIdentity(text) : "absent"];
+  };
+  const suffix = geometry.rows.flatMap(row => geometry.columns.flatMap(column => {
+    if (geometry.keptRows.includes(row) && geometry.keptColumns.includes(column)) return [];
+    const key = cellKey({ row, column });
+    return [[key, cell(key), state(styles?._map.get(key))]];
+  }));
+  const projection = [identity(table?._item), guard.writes.map(at => [cellKey(at), cell(cellKey(at))]),
+    geometry.suffixRows.map(id => [id, axis(rows, id, "height")]),
+    geometry.suffixColumns.map(id => [id, axis(columns, id, "width")]), suffix];
+  const webCrypto = crypto as typeof crypto & { subtle: { digest(algorithm: string, input: Uint8Array): Promise<ArrayBuffer> } };
+  const hash = await webCrypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(projection)));
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 export function capture(doc: Y.Doc): State {
   const live = readLiveBoard(doc);
@@ -45,12 +75,17 @@ export function capture(doc: Y.Doc): State {
       const cells = map.get("cells") as Y.Map<Y.Text>;
       for (const [key, text] of cells) {
         const [row, column] = key.split(":");
-        if (rows.has(row) && columns.has(column)) values.set("cell:" + key, { value: text.toString(),
+        if (rows.has(row) && columns.has(column)) values.set("cell:" + key, { value: readCellText(text, true),
           identity: identity(cells._map.get(key)) + "|" + textIdentity(text) });
+      }
+      const styles = map.get("cellStyleMap") as Y.Map<CellStyleValues>;
+      for (const [key, value] of styles) {
+        const [row, column] = key.split(":");
+        if (rows.has(row) && columns.has(column)) values.set("cell-style:" + key, { value: { ...value }, identity: identity(styles._map.get(key)) });
       }
     }
     for (const [key, value] of map) {
-      if (table && ["columnMap", "rowMap", "cells", "mergeMap"].includes(key)) continue;
+      if (table && ["columnMap", "rowMap", "cells", "mergeMap", "cellStyleMap"].includes(key)) continue;
       if (["generation", "type"].includes(key)) continue;
       const snapshot = table && (key === "place" || key === "tableStyle")
         ? { ...value as Record<string, unknown> } : value;
@@ -134,21 +169,28 @@ function restoreTable(table: TableItem, step: Step, state: State): { table: Tabl
   const rows = restoreAxis("row", table.rows).map(([id, value]) => ({ id, height: value.size }));
   const columns = restoreAxis("column", table.columns).map(([id, value]) => ({ id, width: value.size }));
   const keys = new Set(step.map(entry => entry.key));
-  if (table.cells.some(c => (!rows.some(r => r.id === c.row) || !columns.some(col => col.id === c.column)) &&
-    !keys.has("cell:" + c.row + ":" + c.column))) return;
+  const exists = (c: { row: string; column: string }) => rows.some(r => r.id === c.row) && columns.some(col => col.id === c.column);
+  if (table.cells.some(c => !exists(c) && !keys.has("cell:" + cellKey(c))) ||
+      table.cellStyles.some(c => !exists(c) && !keys.has("cell-style:" + cellKey(c)))) return;
   const replaceCells = new Set<string>();
   const merges = table.merges.filter(merge => !keys.has("merge:" + cellKey(merge)));
-  let next = sizeTable({ ...table, rows, columns, merges, cells: table.cells.filter(c =>
-    rows.some(r => r.id === c.row) && columns.some(col => col.id === c.column)) });
+  let next = sizeTable({ ...table, rows, columns, merges, cells: table.cells.filter(exists), cellStyles: table.cellStyles.filter(exists) });
   for (const entry of step) {
     if (entry.key.startsWith("cell:")) {
       const key = entry.key.slice(5), [row, column] = key.split(":");
       if (entry.before === undefined) continue;
       if (!rows.some(r => r.id === row) || !columns.some(c => c.id === column)) return;
       if (entry.after === undefined) replaceCells.add(key);
-      const address = { row, column }, text = entry.before as string;
-      next = setCell(next, address, text);
-      if (text && !next.cells.some(cell => cellKey(cell) === key && cell.text === text)) return;
+      const address = { row, column }, { text, marks } = entry.before as CellContent;
+      next = setCell(next, address, text, marks);
+      if (text && !next.cells.some(cell => cellKey(cell) === key && cell.text === text && equal(cell.marks, marks))) return;
+    } else if (entry.key.startsWith("cell-style:")) {
+      const key = entry.key.slice(11), [row, column] = key.split(":");
+      next.cellStyles = next.cellStyles.filter(style => cellKey(style) !== key);
+      if (entry.before) {
+        if (!exists({ row, column })) return;
+        next.cellStyles.push({ row, column, ...entry.before as CellStyleValues });
+      }
     } else if (!entry.key.startsWith("row:") && !entry.key.startsWith("column:") && !entry.key.startsWith("merge:")) {
       next = applyUnit(next, entry.key, entry.before) as TableItem;
     }
@@ -158,7 +200,7 @@ function restoreTable(table: TableItem, step: Step, state: State): { table: Tabl
     const [row, column] = entry.key.slice(6).split(":");
     return [{ row, column, ...entry.before as Pick<TableMerge, "rows" | "columns"> }];
   });
-  return { table: { ...next, merges: [...merges, ...restored] }, hint: { table: table.id, orders, replaceCells } };
+  return { table: orderTableEntries({ ...next, merges: [...merges, ...restored] }), hint: { table: table.id, orders, replaceCells } };
 }
 
 // A history belongs to one connection. It observes assignment identities, not
@@ -172,8 +214,31 @@ export class SharedUndo {
   table?: string;
   pageOrders = new Map<string, string>();
   clear() { this.past = []; this.future = []; this.group = undefined; }
+  nextPaste(direction: "undo" | "redo") {
+    const step = (direction === "undo" ? this.past : this.future).at(-1);
+    if (!step?.paste) return;
+    const { guard } = step.paste;
+    return { step, guard: { ...guard, mode: direction, rowsBefore: guard.rowsAfter, columnsBefore: guard.columnsAfter,
+      rowsAfter: guard.rowsBefore, columnsAfter: guard.columnsBefore, beforeIdentity: guard.afterIdentity, afterIdentity: "",
+      writes: guard.writes.map(write => ({ ...write, before: write.after, after: write.before })) } satisfies TablePaste };
+  }
+  acceptPaste(before: State, after: State, guard: TablePaste, requestId: string, page?: string, previous?: Step) {
+    const source = guard.mode === "undo" ? this.past : this.future;
+    if (guard.mode !== "paste" && (!previous || source.at(-1) !== previous)) return;
+    if (previous) source.pop();
+    this.group = undefined;
+    const step = stepBetween(before, after);
+    step.table = guard.table;
+    step.page = page;
+    step.paste = { guard, requestId: previous?.paste?.requestId ?? requestId };
+    const stack = guard.mode === "undo" ? this.future : this.past;
+    stack.push(step);
+    if (this.past.length > 100) this.past.shift();
+    if (guard.mode === "paste") this.future = [];
+  }
   observe(before: State, after: State, own: boolean) {
     for (const step of [...this.past, ...this.future]) {
+      if (step.paste) continue;
       if (own) for (const id of step.tableIdentities?.keys() ?? []) {
         if (!before.units.has(id) && after.units.has(id)) step.tableIdentities!.set(id, unitAt(after, id, "tableIdentity").identity);
       }

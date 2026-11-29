@@ -5,6 +5,7 @@ import type { SpotlightMember, SpotlightAttachment } from "./spotlight.ts";
 export const MESSAGE_LIMIT = 1048576;
 export const BACKUP_LIMIT = 16777216;
 export type Role = "owner" | "editor" | "viewer";
+export type EditMessage = { requestId: string; epoch: number; update: string; restoreGeneration: number; tablePaste?: unknown };
 export type Person = { id: string; email: string; expiresAt: number };
 // Optional fields permit detecting attachments written by the previous server.
 export type Attachment = Omit<Person, "email"> & { email?: string; connectionId: string; epoch: number; role: Role;

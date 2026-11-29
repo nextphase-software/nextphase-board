@@ -42,7 +42,7 @@ test("X12-W00 unmerged tables preserve the baseline rules, boxes, grabbers and C
   const copy = k.remapTable(t, () => next.shift());
   assert.deepEqual(copy, { ...t, rows: [{ id: r0, height: 64 }, { id: r1, height: 64 }],
     columns: [{ id: c0, width: 192 }, { id: c1, width: 192 }],
-    cells: [{ row: r0, column: c0, text: "A\nB" }, { row: r1, column: c1, text: "C" }] });
+    cells: [{ row: r0, column: c0, text: "A\nB", marks: [] }, { row: r1, column: c1, text: "C", marks: [] }] });
   const layout = w.layoutTable(t, measure), { box, rows: drawnRows, minimums } = layout;
   assert.deepEqual({ box, rows: drawnRows, minimums }, { box: { x: 0, y: 0, width: 384, height: 152 }, rows: [88, 64], minimums: [88, 64] });
   assert.deepEqual(w.tableButtons(t, layout, selectCell(t), 1), [
@@ -167,7 +167,7 @@ test("X12-W03 keys grow over merged spans, consume arranged levels and hold anch
   }
   assert.deepEqual(ask(run, key("Enter", { altKey: true, shiftKey: true })), { action: { axis: "row", at: "before" } });
   assert.deepEqual(ask(column, key("BracketRight", { altKey: true })), { action: { axis: "column", at: "after" } });
-  assert.equal(ask(top, key("ArrowRight", { shiftKey: true }), { readOnly: true }), undefined);
+  assert.deepEqual(ask(top, key("ArrowRight", { shiftKey: true }), { readOnly: true }), ask(top, key("ArrowRight", { shiftKey: true })));
   assert.equal(ask(run, key("d", { metaKey: true }), { composing: true }), undefined);
   assert.equal(ask(top, mergeKey, { inline: true }), undefined);
 });
@@ -510,7 +510,9 @@ test("X12-W09 DOM controls show dots, keep grabber keys and expose exact context
   assert.deepEqual(withDots.slice(firstDot).map(node => node.props["aria-label"]), [
     "Insert row between rows 1 and 2", "Insert row between rows 2 and 3",
     "Insert column between columns 1 and 2", "Insert column between columns 2 and 3"]);
-  assert.equal(render(selectCell(t), { arrange, readOnly: true }).length, 0);
+  const viewer = render(selectCell(t), { arrange, readOnly: true });
+  assert.deepEqual(viewer.map(node => node.props["aria-label"]), withDots.slice(0, firstDot).map(node => node.props["aria-label"]));
+  assert(viewer.every(node => node.props.className.includes("table-grabber") && !node.props.onPointerDown));
   assert.equal(render(selectCell(t), { arrange, editing: true }).length, 0);
   const run = s.chooseAxis(t, selectRow(t, 1), "row", t.rows[2].id, "range");
   const dragging = render(run, { busy: true, arrange: { ...arrange, dragging: press, square: { x: -14, y: 100 } } });
@@ -528,6 +530,40 @@ test("X12-W09 DOM controls show dots, keep grabber keys and expose exact context
   assert.doesNotMatch(bar(selectCell(t), merged, { readOnly: true }), /Split cell|Row options/);
   const menu = renderToStaticMarkup(createElement(AxisMenu, { axis: "row", table: t, selection: run, cells: 16, action: noop }));
   assert.match(menu, /Move rows up.*Move rows down.*role="separator".*Add row above.*Add row below.*Duplicate rows.*Merge cells.*role="separator".*Delete rows/);
+});
+
+test("X13-W4 viewer grabbers support modifier selection without capture, drag or mutation controls", async t => {
+  const { useTableArrange, TableButtons, render } = await harness(`
+    export { useTableArrange } from "./state/use-table-arrange.ts";
+    export { TableButtons } from "./scene/table-buttons.tsx";
+    export { render } from "react";
+  `, { state: true });
+  fakeGlobal(t, "Element", class {});
+  const { board, table } = await fixture(), { layoutTable } = await web();
+  const surface = { getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+  const object = { ...table, tableLayout: layoutTable(table, measure) }, slots = [];
+  const live = { board, table: object, selection: selectCell(table), readOnly: true,
+    editing: false, busy: false, view: { x: 0, y: 0, z: 1 }, size: { w: 0, h: 0 },
+    drag: { current: null }, scene: { current: surface }, action: () => assert.fail("No viewer mutation"),
+    setBusy: () => assert.fail("No viewer drag"), choose(selection) { live.selection = selection; } };
+  const show = () => render(slots, () => useTableArrange(live));
+  const row = (i) => ({ axis: "row", id: table.rows[i].id });
+  show().buttons.press(row(0), { isPrimary: true, button: 0 }, { setPointerCapture: () => assert.fail("No viewer capture") });
+  show().buttons.insert("row", 1);
+  show().buttons.click(row(0), modifiers());
+  show().buttons.click(row(1), modifiers({ shiftKey: true }));
+  assert.deepEqual(live.selection.rows, table.rows.slice(0, 2).map(value => value.id));
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  show().buttons.click(row(3), modifiers({ metaKey: mac, ctrlKey: !mac }));
+  assert.deepEqual(live.selection.rows, [0, 1, 3].map(i => table.rows[i].id));
+  show().pointer.move({ x: 300, y: 100 }, { pointerType: "mouse", buttons: 0, target: null });
+  const buttons = TableButtons({ object, selection: live.selection, zoom: 1, pos: () => ({}), readOnly: true,
+    arrange: show().buttons, action: () => assert.fail("No viewer mutation"), focus() {} }).props.children;
+  assert(buttons.length >= 3);
+  assert(buttons.every(node => node.props.className.includes("table-grabber") && !node.props.onPointerDown));
+  assert.equal(live.drag.current, null);
+  assert.equal(show().drawing, null);
+  assert.equal(live.busy, false);
 });
 
 test("X12-W10 canvas intercepts modified cell presses and composing keys and page commands respect the drag gate", async test => {
@@ -565,7 +601,7 @@ test("X12-W10 canvas intercepts modified cell presses and composing keys and pag
   assert.deepEqual(calls, ["finish", "close", "focus"]);
   assert.equal(choices.pop().kind, "range");
   renderCanvas({ tableSelection: cell, readOnly: true }).pointerDown(click());
-  assert.deepEqual(choices.pop(), selectCell(t, 1, 1)); assert.equal(drag.current, null);
+  assert.equal(choices.pop().kind, "range"); assert.equal(drag.current, null);
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   renderCanvas({ tableSelection: cell }).pointerDown(click({ shiftKey: false, metaKey: mac, ctrlKey: !mac }));
   assert.equal(choices.pop().kind, "cells");

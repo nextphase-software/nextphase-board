@@ -17,7 +17,7 @@ type Input = {
   openLink?: () => boolean;
   arranging?: () => boolean;
   command: (name: "Undo" | "Redo" | "Duplicate" | "Delete" | "Cut" | MapCommand) => string | undefined;
-  clipboardCommand: (name: ClipboardCommand) => void;
+  clipboardCommand: (name: ClipboardCommand, keyboard?: "canvas" | "descendant") => "native" | void;
   toggleFormat: (flag: Flag) => void;
   model: RefObject<Board>;
   cancel: () => void;
@@ -69,6 +69,7 @@ export function usePageKeys({
       if (key === "k" && e.shiftKey && !composing && !e.nativeEvent.isComposing) { e.preventDefault(); chooseImages(); return; }
       if (key === "z" || (key === "y" && e.ctrlKey && !e.metaKey && !e.shiftKey)) {
         e.preventDefault();
+        if (e.target instanceof Element && e.target.closest(".table-format-menu,.link-bar")) return;
         command(key === "y" || e.shiftKey ? "Redo" : "Undo");
         return;
       }
@@ -90,10 +91,16 @@ export function usePageKeys({
           : key === "i" && !e.shiftKey ? "italic" : key === "x" && e.shiftKey ? "strike" : null;
         if (flag) { e.preventDefault(); toggleFormat(flag); return; }
       }
-      if ((key === "c" || key === "x" || key === "v") && !e.shiftKey && e.target === scene.current) {
+      if (key === "c" && !e.shiftKey && (e.target === scene.current ||
+          e.target instanceof Element && scene.current?.contains(e.target))) {
+        const canvas = e.target === scene.current;
+        if (clipboardCommand("Copy", canvas ? "canvas" : "descendant") !== "native" && canvas) e.preventDefault();
+        return;
+      }
+      if ((key === "x" || key === "v") && !e.shiftKey && e.target === scene.current) {
         if (key === "v" && nativePasteKey(e.nativeEvent, navigator.platform)) return;
         e.preventDefault();
-        clipboardCommand(key === "c" ? "Copy" : key === "x" ? "Cut" : "Paste");
+        clipboardCommand(key === "x" ? "Cut" : "Paste");
         return;
       }
     }

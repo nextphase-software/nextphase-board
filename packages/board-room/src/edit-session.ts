@@ -4,14 +4,14 @@ import * as Y from "yjs";
 import type { BoardV12 } from "nextphase-board-rules/document.ts";
 import type { Access } from "./access.ts";
 import type { RoomEnvironment } from "./interfaces.ts";
-import { evaluate } from "./edits.ts";
+import { evaluate, evaluatePaste } from "./edits.ts";
+import { tablePaste, type TablePaste } from "nextphase-board-sync/document-adapter.ts";
 import { snapshot } from "./snapshots.ts";
 import { meta, setMeta } from "./storage.ts";
-import { base64, bytes, send, unbase64, type Connection } from "./protocol.ts";
+import { base64, bytes, send, unbase64, type Connection, type EditMessage } from "./protocol.ts";
 import { keepAnchors } from "./comments.ts";
 import type { Thread } from "nextphase-board-sync/comments.ts";
 import { endPresence } from "./presence.ts";
-type Edit = { requestId: string; epoch: number; update: string; restoreGeneration: number };
 type LiveBoard = { doc: Y.Doc; board: BoardV12; saved(): void };
 
 // Called only inside the room's queue. This module owns edit authorization,
@@ -23,7 +23,7 @@ export class EditSession {
   constructor(env: RoomEnvironment, access: Access, host: LiveBoard) {
     this.env = env; this.access = access; this.host = host;
   }
-  async handle(connection: Connection, message: Edit, text: string) {
+  async handle(connection: Connection, message: EditMessage, text: string) {
     await requireActive(this.env, this.host.board.boardId);
     const grant = this.access.get(connection.attachment().id);
     const refuse = (reason: string, needed?: string) => send(connection, {
@@ -32,9 +32,12 @@ export class EditSession {
     if (!grant || grant.epoch !== message.epoch || grant.epoch !== connection.attachment().epoch) { refuse("epoch_changed"); return; }
     if (grant.role === "viewer") { refuse("role_too_low", "editor"); return; }
     if (message.restoreGeneration !== meta(this.env.storage, "restore_generation")) { refuse("restore_changed"); return; }
+    const guarded = Object.hasOwn(message, "tablePaste");
+    const guard = guarded ? tablePaste(message.tablePaste) : null;
+    if (guarded && !guard) { refuse("invalid_update"); return; }
     let update: Uint8Array;
     try { update = unbase64(message.update); } catch { refuse("invalid_update"); return; }
-    const digest = await this.env.hash(update);
+    const digest = await this.env.hash(guard ? bytes(text) : update);
     await requireActive(this.env, this.host.board.boardId);
     const receipt = this.env.storage.all("SELECT * FROM receipts WHERE person_id = ? AND request_id = ?", connection.attachment().id, message.requestId)[0];
     if (receipt) {
@@ -49,11 +52,11 @@ export class EditSession {
     const pending = this.env.storage.all("SELECT * FROM waiting WHERE request_id = ?", message.requestId)
       .find((row) => samePerson.has(String(row.connection_id)));
     if (pending) {
-      if (await this.env.hash(pending.update as Uint8Array) !== digest) refuse("request_id_reused");
+      if (guard || await this.env.hash(pending.update as Uint8Array) !== digest) refuse("request_id_reused");
       else send(connection, { kind: "received", requestId: message.requestId });
       return;
     }
-    const result = await this.save(connection, message.requestId, update, digest);
+    const result = await this.save(connection, message.requestId, update, digest, guard ?? undefined);
     if (result === "waiting") {
       const id = connection.attachment().connectionId;
       const waiting = this.env.storage.all("SELECT * FROM waiting WHERE connection_id = ? ORDER BY sequence", id);
@@ -68,9 +71,10 @@ export class EditSession {
       }
     } else if (result === "saved") await this.retryWaiting();
   }
-  private async save(connection: Connection, requestId: string, update: Uint8Array, digest: string) {
+  private async save(connection: Connection, requestId: string, update: Uint8Array, digest: string, guard?: TablePaste) {
     await requireActive(this.env, this.host.board.boardId);
-    const result = evaluate(this.host.doc, this.host.board, update, this.env.storage);
+    const result = guard ? await evaluatePaste(this.host.doc, this.host.board, update, guard) :
+      evaluate(this.host.doc, this.host.board, update, this.env.storage);
     if (result.kind === "waiting") return "waiting";
     if (result.kind === "refused") { send(connection, { kind: "refused", requestId, reason: result.reason }); return "refused"; }
     const revision = meta(this.env.storage, "revision") + 1;

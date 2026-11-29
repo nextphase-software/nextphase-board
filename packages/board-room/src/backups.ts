@@ -71,7 +71,7 @@ export function replace(env: RoomEnvironment, envelope: Envelope) {
     env.storage.exec("DELETE FROM mention_targets");
     setMeta(env.storage, "mention_cleanup", 0);
     setMeta(env.storage, "mention_order", 0);
-    // Room.restore already raised the fence, above any explicit recovery's floors.
+    // Room.restore already raised the fence above every local and live floor.
     setMeta(env.storage, "logical_restore_pending", 1);
     setMeta(env.storage, "restore_pending", 1);
   });

@@ -752,15 +752,16 @@ export class Room {
       const envelope = decodeBackup(value, this.boardId);
       try { await validateHistoryBackup(this.env, envelope.tables, this.boardId); } catch { throw new RoomError(400, "bad_request"); }
       if (this.history.active()) throw new RoomError(503, "restore_pending");
+      const marked = this.env.storage.all("SELECT key FROM meta WHERE key IN ('explicit_recovery_pending','explicit_recovery_generation')").length > 0;
+      if (marked) this.access.locked = true;
+      // Node's own fence may have been put back with the volume, and the
+      // replacement drops any pending recovery, so clear the live floors here.
+      let floor: number;
+      try { floor = await this.timer.restoreFloor(); }
+      catch (error) { throw error instanceof RoomError ? error : new RoomError(503, marked ? "room_locked" : "service_unavailable"); }
       this.spotlight.end("recovery");
-      // Replacement drops a pending explicit recovery, so reserve above its live
-      // floors first. Node's own fence may have been put back with the volume.
-      try { await this.timer.recover(); }
-      catch (error) {
-        this.access.locked = true;
-        throw error instanceof RoomError ? error : new RoomError(503, "room_locked");
-      }
-      const generation = await this.env.raiseFence();
+      const generation = await this.env.raiseFence(floor);
+      if (!Number.isSafeInteger(generation) || generation <= floor) throw new RoomError(503, "room_locked");
       this.copies?.suspend();
       this.closeAll(4423);
       this.uploads.invalidate(503);

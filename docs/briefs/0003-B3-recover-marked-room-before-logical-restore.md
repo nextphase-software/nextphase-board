@@ -1,4 +1,4 @@
-BRIEF VERSION: 0003-B3 v1 (2026-11-29)
+BRIEF VERSION: 0003-B3 v2 (2026-11-29)
 # 0003-B3 — Recover a marked room before a logical restore
 
 Status: Implemented, awaiting independent review
@@ -18,20 +18,26 @@ that repaired this case, because the replacement deletes the explicit recovery m
 [persistence v9](../architecture/0003-hosted-persistence-v9.md) ("Explicit physical/time recovery
 marker") and [sync v5](../architecture/0003-sync-v5.md) ("Joining").
 
+A board with no file in the put-back folder cannot be marked and has the same fault, so the
+restore itself must not depend on the marker.
+
 ## Acceptance criteria
 
-1. With an explicit recovery pending, a logical restore reserves above the independent, room,
-   live directory and live mention generations before it raises the fence and replaces the room.
-   Its reply equals the accepted generation and exceeds every floor.
+1. A logical restore raises the fence once, above the independent, room, live directory and live
+   mention generations and any held recovery reservation, then replaces the room. This holds with
+   or without the explicit marker. Its reply exceeds every floor. Without a later raise before
+   unlock, the room accepts the reply's value.
 2. A failed checkpoint read, an invalid marker or reservation, or a failed fence write refuses
-   the restore. The board content and the marker stay unchanged and the room stays locked. A
-   later retry succeeds. An invalid backup is still refused before any fence or write.
-3. Without the explicit marker nothing changes: one raise per logical restore, and the reply
-   equals the accepted generation on both runners, including across restarts and access outages.
-4. The regressions for criteria 1 and 2 fail on `fbcd0fe`. Focused tests also cover the pending
-   logical-restore marker being written and removed. A Node server check covers the operator route.
-5. Sync v5, persistence v9 and the server README describe this behavior and name
-   `logical_restore_pending`.
+   the restore with content and recovery keys unchanged. A marked room stays locked; an unmarked
+   room keeps serving. Retry succeeds once the cause is gone. An invalid backup is still refused
+   before any fence or write.
+3. Without put-back storage, the reply is still one above the current generation on both runners,
+   including across restarts and access outages.
+4. The marked-volume, held-reservation and unmarkable-board regressions fail on `fbcd0fe`. Focused
+   tests also cover the pending logical-restore marker being written and removed, and an accepted
+   history restore on a marked room. A Node server check covers the operator route.
+5. Persistence v9 and the server README describe this behavior and name `logical_restore_pending`;
+   sync v5 describes the reply and the accepted generation correctly.
 
 No format, API, dependency or schema change.
 

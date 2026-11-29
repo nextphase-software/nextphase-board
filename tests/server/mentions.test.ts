@@ -313,6 +313,7 @@ check(485,'Node logical restore on a marked unopened volume recovers above both 
   assert.equal((await req(`/boards/${f.a}/join-tickets`,'editor','POST')).status,503);
  }
  await driver.control({failCheckpoint:''});
+ await driver.wake(f.a); // Nothing has loaded the room since this start.
  const reply=await operator('restore',envelope);assert.equal(reply.status,200);
  const {restoreGeneration}=await reply.json() as {restoreGeneration:number};assert(restoreGeneration>live);
  const fresh=await peer();assert.equal(fresh.joined.restoreGeneration,restoreGeneration);

@@ -27,14 +27,16 @@ export class WorkshopTimer {
   get s() { return this.env.storage; }
   snapshot() { return snapshotOf(timerRow(this.s)); }
   deadline() { const t=this.snapshot(); if(t.status!=='running')return null;return this.env.now()<t.endsAtServerMs! ? t.endsAtServerMs : t.endsAtServerMs!+TIMER_ZERO; }
-  // Must run before any history-intent shortcut. The reservation proves the reset
-  // committed, even when subsequent history completion/replay fails.
-  async recover() {
+  // Null without a pending explicit recovery; 0 before its reservation commits.
+  private reservation() {
     const pending=this.s.all("SELECT value FROM meta WHERE key='explicit_recovery_pending'")[0];
     const reserved=this.s.all("SELECT value FROM meta WHERE key='explicit_recovery_generation'")[0];
-    if(!pending) { if(reserved)throw Error('Invalid recovery marker');return false; }
+    if(!pending) { if(reserved)throw Error('Invalid recovery marker');return null; }
     this.host.spotlight.end('recovery');
     if(pending.value!==1 || reserved && (!timerInteger(reserved.value)||reserved.value<1))throw Error('Invalid recovery marker');
+    return reserved?Number(reserved.value):0;
+  }
+  private async floors() {
     const life=await this.host.lifecycle.active();
     if(this.env.mentions && (!this.env.mentions.documentGeneration || !this.env.mentions.mentionGeneration))throw Error("Missing recovery checkpoint");
     const intent=this.host.history.active(), data=intent?JSON.parse(String(intent.result)):null;
@@ -42,7 +44,19 @@ export class WorkshopTimer {
       await this.env.mentions?.documentGeneration?.(this.host.boardId)??0,await this.env.mentions?.mentionGeneration?.(this.host.boardId)??0,
       ...(data?[data.oldGeneration,data.generation,data.version?.generation,...(data.carryGeneration===undefined?[]:[data.carryGeneration])]:[])];
     if(!floors.every(timerInteger) || Math.max(...floors)>=Number.MAX_SAFE_INTEGER)throw Error('Invalid recovery floor');
-    const reservation=reserved?Number(reserved.value):0;
+    return floors;
+  }
+  // A logical restore deletes the room's own record of earlier generations.
+  async restoreFloor() {
+    const reservation=this.reservation()??0;
+    return Math.max(reservation,...await this.floors());
+  }
+  // Must run before any history-intent shortcut. The reservation proves the reset
+  // committed, even when subsequent history completion/replay fails.
+  async recover() {
+    const reservation=this.reservation();
+    if(reservation===null)return false;
+    const floors=await this.floors();
     if(reservation){const vote=votingRow(this.s);if(vote.status!=="idle"||vote.session_version!==0||this.s.all("SELECT person_id FROM workshop_vote_ballots").length)throw Error("Invalid voting reset reservation");const row=timerRow(this.s);if(row.status!=="idle" || row.version!==0 || row.last_actor!==null)throw Error("Invalid reset reservation");}
     if(!reservation || Math.max(...floors)>reservation) {
       const next=await this.env.raiseFence(Math.max(...floors));

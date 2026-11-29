@@ -80,12 +80,12 @@ work. Historical mention ranges remain, without notification replay. Projection
 clear at the new generation and access replay must both succeed before unlock;
 service failure keeps the room locked. A logical restore
 also reads the live generations above and raises the fence past them and the local
-ones, so a put-back volume cannot reuse a generation. A failed read or fence write
+ones, so a put-back volume cannot reuse an accepted generation. A failed read or fence write
 refuses it, and a marked room stays locked. `logical_restore_pending=1` in room
 `meta` records that this fence is already raised until access replay completes. An
 invalid `explicit_recovery_generation` refuses a logical restore too: stop the
-server, delete that key from the board file's `meta`, mark the volume again and
-start. The complete UTF-8 backup envelope is
+server, delete that key from the board file's `meta`, mark the volume again
+(this marks every board in it) and start. The complete UTF-8 backup envelope is
 limited to 16,777,216 bytes: a legal board can receive 413 `backup_too_large`.
 The account inbox is not part of a room backup. Real Cloudflare point-in-time
 restore and deployment checks require the hosted service and remain separate.

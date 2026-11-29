@@ -254,8 +254,8 @@ request/epoch/generation retry, no automatic replay, current initialization and
 backup validation, unchanged canonical document/file/local records/board Undo,
 and Node's marked-volume generation floor and failed checkpoint reads/writes.
 
-`tests/server/mentions.test.ts` supplies S143–S167 on both runners and S168 on
-Node only. `SUMMARY-MENTIONS` counts actual passes/failures, with measured UTF-8
+`tests/server/mentions.test.ts` supplies S143–S167 on both runners, and S168 and
+S485 on Node only. `SUMMARY-MENTIONS` counts actual passes/failures, with measured UTF-8
 request/frame/backup sizes and durable store inventory. Test-only controls add
 ordered room SQL, explicit delivery, initialization failure, pre-forward RPC
 hold/release, fence inspection and Node failures for each live checkpoint read.
@@ -267,6 +267,12 @@ failed document copy, then checks recovery above both checkpoints and both
 restored generations before clear/unlock, held-work fencing, fresh delivery,
 and separate fail-closed document/mention checkpoint reads with explicit retry.
 It is not executed on workerd.
+
+S485 puts an older Node volume back and runs a logical restore before the room
+loads: the reply, fence, mention state and next join must all be above the live
+checkpoints, and a failed checkpoint read must refuse the restore unchanged.
+OR-U01–OR-U16 in `tests/operator-restore.test.mjs` cover the same rules in
+`npm test`.
 
 The implementer runs only V1–V8 from the versioned brief. A fresh independent
 full-access session repeats those checks and owns V9–V13: C2 (including corrected

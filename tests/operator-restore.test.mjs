@@ -10,7 +10,7 @@ import { recoveryGeneration } from '../apps/server/src/start-node.ts';
 function fixture() {
   const s = new NodeStorage(':memory:'), board = randomUUID(), person = randomUUID();
   // `live` stands for the service database: putting an old volume back never rewinds it.
-  const live = { document: 0, mention: 0 }, state = { fence: 0, failing: '', failRaise: false }, raises = [], clears = [];
+  const live = { document: 0, mention: 0, lifecycle: 0 }, state = { fence: 0, failing: '', failRaise: false }, raises = [], clears = [];
   const checkpoint = name => async () => { if (state.failing === name) throw Error(name + ' failed'); return live[name]; };
   const mentions = { documentGeneration: checkpoint('document'), mentionGeneration: checkpoint('mention'),
     clearNotices: async (_board, generation) => { clears.push(generation); live.mention = Math.max(live.mention, generation); },
@@ -21,7 +21,7 @@ function fixture() {
     raises.push(state.fence = Math.max(state.fence, minimum) + 1);
     return state.fence;
   } };
-  const env = { storage: s, now: () => 100000, lifecycle: { lifecycle: async () => ({ state: 'active', generation: 0 }) }, mentions,
+  const env = { storage: s, now: () => 100000, lifecycle: { lifecycle: async () => ({ state: 'active', generation: live.lifecycle }) }, mentions,
     access: { board: async () => ({ title: 'Synthetic', createdAt: new Date(0).toISOString() }), role: async () => 'editor',
       changes: async () => { if (state.failing === 'access') throw Error('access failed'); return { latest: 0, lowestKept: 1, changes: [] }; } },
     fence: () => recoveryGeneration(board, s, mentions, fences), raiseFence: minimum => fences.raise(board, minimum),
@@ -156,4 +156,19 @@ unit(12, 'a marked room with an accepted history restore refuses a logical resto
   await f.open();
   assert(f.meta('restore_generation') > 7);
   assert.equal(f.meta('explicit_recovery_pending'), undefined);
+});
+for (const [id, floor] of [[13, 'room'], [14, 'lifecycle'], [15, 'document']])
+  unit(id, `the ${floor} generation alone is a floor`, async (f, backup) => {
+    if (floor === 'room') f.s.exec("INSERT INTO meta VALUES ('restore_generation', 20) ON CONFLICT(key) DO UPDATE SET value = 20");
+    else f.live[floor] = 20;
+    assert.equal((await f.room.restore(backup)).restoreGeneration, 21);
+  });
+unit(16, 'an unmarked room refuses a logical restore on a failed fence and keeps serving', async (f, backup) => {
+  await f.open();
+  const before = f.content();
+  f.state.failRaise = true;
+  await assert.rejects(f.room.restore(backup), /fence failed/);
+  assert.equal(f.content(), before);
+  assert.equal(f.meta('restore_pending') ?? 0, 0);
+  assert(!f.room.access.locked);
 });

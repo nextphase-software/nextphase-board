@@ -12,14 +12,14 @@ generation passes the live value. The fault came in with `e96078e`, which stoppe
 the fence a second time for a pending logical restore. That second raise had been the only step
 that repaired this case, because the replacement deletes the explicit recovery marker.
 
+A board with no file in the put-back folder cannot be marked and has the same fault, so the
+restore itself must not depend on the marker.
+
 ## Read first
 
 [Persistence v7](../architecture/0003-hosted-persistence-v7.md) ("Operator whole-room restore"),
 [persistence v9](../architecture/0003-hosted-persistence-v9.md) ("Explicit physical/time recovery
 marker") and [sync v5](../architecture/0003-sync-v5.md) ("Joining").
-
-A board with no file in the put-back folder cannot be marked and has the same fault, so the
-restore itself must not depend on the marker.
 
 ## Acceptance criteria
 

@@ -42,6 +42,8 @@ Verify native rich transport in desktop Chrome and Safari. Verify that the menu,
 | `state/use-board-document.ts`, `team/hosted-board.ts`, `state/use-geometry-edits.ts`, `board-export.ts`, `state/use-export.ts` | Bind guarded admission and history to the existing document entry,  Use the same table metrics at existing geometry and export call sites when required. Retain the inherited saved-versus-drawn height rule. New popovers share context menu layer 6 and use measured, viewport-bounded controls, never intercepting hit testing outside their own boxes. |
 | `storage.ts`, `board-file.ts`, `team/templates-rules.ts`, `team/templates-section.tsx` | Versioned persistence boundaries only. |
 
+A2 permits the existing `scene/table-buttons.tsx` and `state/use-table-arrange.ts` to expose viewer axis selection as in TF-I3. Limit their changes to rendering/hover for selection-only grabbers, forwarding selection modifiers, and maintaining the mutation guards.
+
 ## TF-W5 — Composition and CSS pins
 
 The App stays at 264 newlines. Amend only the following existing lines from behavior baseline `9cc0ba7`, with the named substitutions in the same lines:

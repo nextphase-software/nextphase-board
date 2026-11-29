@@ -105,6 +105,10 @@ The independent review checks the exact candidate and the affected cases against
 
 When hosted paste or its Redo cannot append a valid order key without rewriting existing keys, refuse before sending using the existing table/board limit notice (interaction v55 TF-I3 and sync v21 TF-S5). Test in S482 with a valid 64-character terminal key and show that the board, selection, history and transport stay unchanged. This is limited to guarded suffix growth; other arrange commands retain the inherited allocator.
 
+## Amendment A2 — Viewer axis selection paths
+
+Also allow `apps/web/src/scene/table-buttons.tsx` and `apps/web/src/state/use-table-arrange.ts` only to expose the viewer’s approved axis selection and preserve the no-write, no-drag, and no-insertion behavior (TF-I3, TF-W4). Exercise modifier axis selection and unavailable mutation controls in X13-W4 or N13-S5.
+
 ## Implementation record
 
 Append the milestone branch, prerequisite revision, behavior baseline, validated source/test revision, allowed commands and results, exclusions, dependency changes, and final branch tip. The independent reviewer records its own exact candidate separately.

@@ -58,8 +58,8 @@ it does not delete or replace the accepted intent/chunks. No reset publication t
 old-generation peers. A crash before this transaction may reserve a higher fence
 on retry; after it, the durable reservation proves reset completion and prevents
 resetting again on each load. If a later live floor exceeds it, or the independent
-fence is below it, advance safely above it without reviving timer state or lowering
-a generation.
+fence is below it, advance safely above all of them without reviving timer state or
+lowering a generation.
 
 Resume the pending document-history intent under the existing completion rules
 and the fresh fence; it may advance the generation further, but must preserve

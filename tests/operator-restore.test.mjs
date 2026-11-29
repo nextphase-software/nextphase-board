@@ -177,15 +177,18 @@ const held = (f, reservation = 8) => {
   f.s.exec("INSERT INTO meta VALUES ('explicit_recovery_generation', ?)", reservation);
   f.s.exec("INSERT INTO meta VALUES ('restore_generation', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", reservation);
 };
-unit(17, 'opening a marked room raises a fence older than its held reservation', async f => {
-  held(f);
-  await f.open();
-  assert.deepEqual(f.raises, [9]);
-  assert.equal(f.meta('restore_generation'), 9);
-  assert.deepEqual(f.clears, [9], 'the live mention state accepts the clear');
-  assert(!f.room.access.locked);
-  assert.deepEqual(f.s.all("SELECT key FROM meta WHERE key LIKE 'explicit_recovery_%'"), []);
-});
+for (const [fence, restored] of [[0, 8], [7, 8], [0, 0]])
+  unit(17, `opening a marked room raises fence ${fence} above its held reservation, room generation ${restored}`, async f => {
+    held(f);
+    f.state.fence = fence;
+    f.s.exec("UPDATE meta SET value = ? WHERE key = 'restore_generation'", restored);
+    await f.open();
+    assert.deepEqual(f.raises, [9]);
+    assert.equal(f.meta('restore_generation'), 9);
+    assert.deepEqual(f.clears, [9], 'the live mention state accepts the clear');
+    assert(!f.room.access.locked);
+    assert.deepEqual(f.s.all("SELECT key FROM meta WHERE key LIKE 'explicit_recovery_%'"), []);
+  });
 unit(18, 'a failed raise over a held reservation stays locked and retries', async f => {
   held(f);
   const before = f.content();

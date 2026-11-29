@@ -172,3 +172,43 @@ unit(16, 'an unmarked room refuses a logical restore on a failed fence and keeps
   assert.equal(f.meta('restore_pending') ?? 0, 0);
   assert(!f.room.access.locked);
 });
+const held = (f, reservation = 8) => {
+  f.putBack();
+  f.s.exec("INSERT INTO meta VALUES ('explicit_recovery_generation', ?)", reservation);
+  f.s.exec("INSERT INTO meta VALUES ('restore_generation', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", reservation);
+};
+unit(17, 'opening a marked room raises a fence older than its held reservation', async f => {
+  held(f);
+  await f.open();
+  assert.deepEqual(f.raises, [9]);
+  assert.equal(f.meta('restore_generation'), 9);
+  assert.deepEqual(f.clears, [9], 'the live mention state accepts the clear');
+  assert(!f.room.access.locked);
+  assert.deepEqual(f.s.all("SELECT key FROM meta WHERE key LIKE 'explicit_recovery_%'"), []);
+});
+unit(18, 'a failed raise over a held reservation stays locked and retries', async f => {
+  held(f);
+  const before = f.content();
+  f.state.failRaise = true;
+  await f.room.load();
+  f.refused(before);
+  assert.equal(f.meta('explicit_recovery_generation'), 8);
+  f.state.failRaise = false; f.restart(); await f.open();
+  assert.equal(f.meta('restore_generation'), 9);
+});
+unit(19, 'a fence at the held reservation is reused without another raise', async f => {
+  held(f);
+  f.state.fence = 8; f.state.failing = 'access';
+  for (let i = 0; i < 3; i++) { f.restart(); await f.room.load(); assert(f.room.access.locked); }
+  f.state.failing = ''; f.restart(); await f.open();
+  assert.deepEqual(f.raises, []);
+  assert.equal(f.meta('restore_generation'), 8);
+});
+unit(20, 'a held reservation at the integer limit fails closed on open and restore', async (f, backup) => {
+  held(f, Number.MAX_SAFE_INTEGER);
+  f.s.exec("UPDATE meta SET value = 0 WHERE key = 'restore_generation'");
+  await f.room.load();
+  assert(f.room.access.locked);
+  await assert.rejects(f.room.restore(backup), { status: 503, message: 'room_locked' });
+  assert.deepEqual(f.raises, []);
+});

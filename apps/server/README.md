@@ -210,6 +210,7 @@ before any history-intent resume: reserve above every live/local/intent floor,
 commit the timer reset and `explicit_recovery_generation` together, preserve the
 accepted document intent/chunks, and retain denial through completion and strict
 replay. A failed later step retains the reservation and does not reset again.
+A fence file older than a retained reservation is raised above it first.
 An ordinary restart with only a pending history intent preserves the live timer.
 Trash clears it before socket closure; purge/discard drains callbacks and removes
 its storage and alarm. User document-history replacement preserves it.

@@ -271,8 +271,8 @@ It is not executed on workerd.
 S485 puts an older Node volume back and runs a logical restore before the room
 loads: the reply, fence, mention state and next join must all be above the live
 checkpoints, and a failed checkpoint read must refuse the restore unchanged.
-OR-U01–OR-U16 in `tests/operator-restore.test.mjs` cover the same rules in
-`npm test`.
+OR-U01–OR-U20 in `tests/operator-restore.test.mjs` cover the same rules, and a
+held recovery reservation on open, in `npm test`.
 
 The implementer runs only V1–V8 from the versioned brief. A fresh independent
 full-access session repeats those checks and owns V9–V13: C2 (including corrected

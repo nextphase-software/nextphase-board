@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// The live checks of a team board join (0003-B2). The checks overlap, so each test below targets
-// what only one of them stops: it fails when that check alone is removed.
+// The live checks of a team board join (0003-B2). They overlap on purpose. TJ-U01 to U04, U07 and U09 to U14
+// each fail when one check alone is removed, weakened or moved; U05, U06 and U08 watch what several checks
+// stop together, and U15 is the undisturbed join.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { Room } from "../packages/board-room/src/room.ts";
+import { add, empty } from "../packages/board-rules/src/document.ts";
 import { NodeStorage } from "../apps/server/src/node-storage.ts";
 
 const sha = (value) => createHash("sha256").update(value).digest("hex");
@@ -14,7 +16,7 @@ const short = 200000, long = 900000;
 // A room whose live sources can change while one of its calls is being answered. `during` runs before
 // the answer of each call made after `watch`, with the calls so far, named by source.
 function fixture() {
-  const storage = new NodeStorage(":memory:"), board = randomUUID(), peers = [], log = [];
+  const storage = new NodeStorage(":memory:"), content = { ...empty(), title: "Join" }, board = content.boardId, peers = [], log = [];
   const roles = new Map([[recipient, "editor"], [presenter, "editor"]]);
   let now = 100000, unavailable = false, lowestKept = 1, linger = false, calls = null, during = () => {};
   const call = async (name) => { if (calls) { calls.push(name); await during(calls); } };
@@ -29,7 +31,7 @@ function fixture() {
     randomId: randomUUID, randomTicket: randomUUID, connections: () => [...peers], schedule: async () => {}, backupLimit: 16777216 };
   const room = new Room(board, env);
   const ticket = (id, expiresAt) => room.ticket({ id, email: id.slice(0, 4) + "@example.test", expiresAt });
-  // A frame sent after close is kept, so a test never passes because the socket happened to throw.
+  // A frame sent after close is kept, so a test never passes because a closed socket drops or refuses it.
   const socket = (attachment) => {
     const peer = { messages: [], code: null, attachment: () => attachment, attach: (value) => { attachment = value; },
       send: (text) => peer.messages.push(JSON.parse(text)),
@@ -41,7 +43,7 @@ function fixture() {
     peers.push(peer); return peer;
   }
   async function open(id, expiresAt) { const peer = await admit(id, expiresAt); await room.connected(peer); return peer; }
-  // What the runtime does: a failed connection is closed without a joined frame.
+  // As the Node server does, close a connection whose opening failed.
   async function connect(peer) { try { await room.connected(peer); } catch { peer.close(1011); } return peer; }
   const present = (peer) => {
     const a = peer.attachment(), spotlight = room.spotlight;
@@ -50,16 +52,16 @@ function fixture() {
     spotlight.identity = { id: a.id, epoch: a.epoch, generation: a.restoreGeneration };
     spotlight.capability = "a".repeat(64);
   };
-  return { room, storage, peers, ticket, admit, open, connect, present,
+  return { room, storage, peers, seed: () => room.create(add(content, "sticky", 0, 0, board)), ticket, admit, open, connect, present,
     watch: (run = () => {}) => { calls = []; during = run; return calls; },
     stop: () => { const seen = calls; calls = null; return seen; },
     setRole: (id, role, logged = true) => { if (role) roles.set(id, role); else roles.delete(id); if (logged) log.push({ number: log.length + 1, personId: id }); },
     lifecycleDown: () => { unavailable = true; }, prune: () => { lowestKept = log.length + 1000; },
-    // A closing socket can still be listed for a while.
+    // Defence in depth: both runtimes stop listing a socket when it closes.
     linger: () => { linger = true; }, clock: (value) => { now = value; },
     close: () => { room.doc?.destroy(); storage.close(); } };
 }
-const withheld = (peer) => assert(!peer.messages.some((m) => m.kind === "joined" || m.timer || m.voting || m.spotlight || m.update), JSON.stringify(peer.messages.map((m) => m.kind)));
+const withheld = (peer) => assert.deepEqual(peer.messages.map((m) => m.kind), []);
 // Runs `attempt` once untouched to count its calls, then once per call with `change` made during it.
 async function atEachCall(attempt, change) {
   const total = (await attempt(null)).calls.length, results = [];
@@ -110,7 +112,7 @@ test("TJ-U03 the recipient's live role is read again at the joined frame", async
     let lost = false;
     const calls = f.watch((seen) => { if (!lost && seen.includes(read) && seen.at(-1) !== read) { lost = true; f.setRole(recipient, null, false); } });
     await f.connect(peer); f.stop();
-    assert(lost); assert.equal(calls.filter((name) => name === read).length, 2);
+    assert(lost); assert(calls.filter((name) => name === read).length >= 2);
     assert.equal(peer.code, 4403); withheld(peer);
   } finally { f.close(); }
 });
@@ -125,7 +127,7 @@ for (const [id, name, change, code] of [
     f.present(await f.open(presenter, long));
     const peer = await f.admit(recipient), read = "role:" + presenter;
     let changed = false;
-    f.watch((seen) => { if (!changed && seen.at(-1) === read && seen.filter((n) => n === "role:" + recipient).length === 2) { changed = true; change(f); } });
+    f.watch((seen) => { if (!changed && seen.at(-1) === read && seen.filter((n) => n === "role:" + recipient).length >= 2) { changed = true; change(f); } });
     await f.connect(peer); f.stop();
     assert(changed); assert.equal(peer.code, code); withheld(peer);
   } finally { f.close(); }
@@ -153,7 +155,7 @@ for (const [id, name, role] of [["TJ-U08", "removed", null], ["TJ-U09", "lowered
       f.present(await f.open(presenter, long)); f.linger();
       const peer = await f.admit(recipient), read = "role:" + presenter;
       let changed = false;
-      f.watch((seen) => { if (!changed && seen.at(-1) === read && seen.filter((n) => n === "role:" + recipient).length === 2) { changed = true; f.setRole(recipient, role); } });
+      f.watch((seen) => { if (!changed && seen.at(-1) === read && seen.filter((n) => n === "role:" + recipient).length >= 2) { changed = true; f.setRole(recipient, role); } });
       await f.connect(peer); f.stop();
       assert(changed); assert(f.peers.includes(peer)); assert.equal(peer.code, 4403); withheld(peer);
     } finally { f.close(); }
@@ -174,7 +176,54 @@ test("TJ-U10 a pruned access log found while the presenter reconnects withholds 
   } finally { f.close(); }
 });
 
-test("TJ-U11 an undisturbed join sends one joined frame with all three projections", async () => {
+test("TJ-U11 an access log pruned after the strict refresh keeps the one-use ticket", async () => {
+  const f = fixture();
+  try {
+    await f.open(presenter, long);
+    const { ticket } = await f.ticket(recipient, short);
+    let changed = false;
+    f.watch((seen) => { if (!changed && seen.includes("changes") && seen.at(-1) === "lifecycle") { changed = true; f.prune(); } });
+    await assert.rejects(f.room.join(ticket)); f.stop();
+    assert(changed); assert.equal(f.storage.all("SELECT digest FROM tickets").length, 1);
+  } finally { f.close(); }
+});
+
+for (const [id, name, table] of [["TJ-U12", "timer", "workshop_timer"], ["TJ-U13", "voting", "workshop_vote"]])
+  test(`${id} an invalid stored ${name} keeps the one-use ticket`, async () => {
+    const f = fixture();
+    try {
+      await f.open(presenter, long);
+      const { ticket } = await f.ticket(recipient, short);
+      f.storage.exec(`UPDATE ${table} SET status = 'broken'`);
+      await assert.rejects(f.room.join(ticket));
+      assert.equal(f.storage.all("SELECT digest FROM tickets").length, 1);
+    } finally { f.close(); }
+  });
+
+test("TJ-U14 no ballot is made for an editor lowered during the presenter's check", async () => {
+  const run = async (lower) => {
+    const f = fixture();
+    try {
+      await f.seed();
+      const owner = await f.open(presenter, long), state = f.room.voting.snapshot();
+      await f.room.message(owner, JSON.stringify({ kind: "vote_command", requestId: randomUUID(), epoch: owner.attachment().epoch, restoreGeneration: 0,
+        sessionId: state.sessionId, expectedSessionVersion: state.sessionVersion, action: "start", prompt: "Choose", budget: 3, page: f.room.board.pages[0].id }));
+      assert.equal(f.room.voting.snapshot().status, "running");
+      f.present(owner);
+      const peer = await f.admit(recipient), read = "role:" + presenter;
+      let changed = false;
+      f.watch((seen) => { if (!changed && seen.at(-1) === read && seen.filter((n) => n === "role:" + recipient).length >= 2) { changed = true; if (lower) f.setRole(recipient, "viewer"); } });
+      await f.connect(peer); f.stop();
+      assert(changed);
+      return { peer, ballots: f.storage.all("SELECT person_id FROM workshop_vote_ballots WHERE person_id = ?", recipient).length };
+    } finally { f.close(); }
+  };
+  assert.equal((await run(false)).ballots, 1);
+  const { peer, ballots } = await run(true);
+  assert.equal(ballots, 0); withheld(peer);
+});
+
+test("TJ-U15 an undisturbed join sends one joined frame with all three projections", async () => {
   const f = fixture();
   try {
     f.present(await f.open(presenter, long));

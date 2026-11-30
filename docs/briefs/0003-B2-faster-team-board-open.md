@@ -89,15 +89,19 @@ authenticated hosted measurement.
 ### Follow-up: join check tests (2026-11-29)
 
 Branch: `claude/0003-B2-join-check-tests`. Test-only, on `2a4b704`; no product source changes.
-TJ-U01–TJ-U11 in `tests/team-join.test.mjs` pin criteria 1 and 2. With one check removed at a time
-from `packages/board-room/src/room.ts`, a test fails for the admission check, the check before
-presence, the final live check, and the final expiry, grant, lock and connection checks. The final
-generation check has no test: the live check before it already compares the same values.
+TJ-U01–TJ-U15 in `tests/team-join.test.mjs` cover criteria 1 and 2. With one check at a time removed
+from or moved in `packages/board-room/src/room.ts`, a test fails for the admission check, stored timer and
+voting validation, the check before presence, the final live check, the final expiry, grant, lock and
+connection checks, and projections built before those final checks. Two changes fail no test: removing
+the final generation check, whose values the live check before it already compares, and making the
+admission refresh non-strict.
 
 | Check (Node 26.13.1, npm 11.20.0) | Result |
 | --- | --- |
-| `node --test tests/team-join.test.mjs` | 11 of 11 passed |
-| `npm test` | 1,589 passed |
+| `node --test tests/team-join.test.mjs` | 15 of 15 passed |
+| `npm test` | 1,593 passed |
 | `npm run typecheck` | Passed |
 
-Server suites, browser and hosted checks were not run for this follow-up.
+Server suites, browser and hosted checks were not run for this follow-up. Known limit, older than this
+brief: while a presenter is reconnecting, the last check rereads that presenter's role and the access
+log, but not the lifecycle or fence, so a change to either during that read does not stop the joined frame.

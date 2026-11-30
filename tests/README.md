@@ -200,10 +200,11 @@ Both run with `npm test` without Supabase.
 
 ## Team board join checks (0003-B2)
 
-TJ-U01–TJ-U11 in `tests/team-join.test.mjs` run the real room while its access sources change during a join. The join's
-live checks overlap, so each test targets what one of them alone stops: admission before the ticket, the check before
-presence, the final live check, and the recipient's expiry, grant, lock and connection just before the joined frame. They
-run with `npm test` without Supabase.
+TJ-U01–TJ-U15 in `tests/team-join.test.mjs` run the real room while its access sources change during a join. The join's
+live checks overlap, so most of these target what one check alone stops: admission before the ticket, the check before
+presence, the final live check, the recipient's expiry, grant, lock and connection just before the joined frame, and the
+ballot made after them. U05, U06 and U08 watch what several checks stop together, and U15 is the undisturbed join. They run
+with `npm test` without Supabase.
 
 `tests/server/shared.test.ts` adds S94–S115 to both server commands, using
 fresh independent identities per check and held transport queues for deterministic

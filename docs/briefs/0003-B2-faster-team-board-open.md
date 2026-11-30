@@ -92,9 +92,10 @@ Branch: `claude/0003-B2-join-check-tests`. Test-only, on `2a4b704`; no product s
 TJ-U01–TJ-U15 in `tests/team-join.test.mjs` cover criteria 1 and 2. With one check at a time removed
 from or moved in `packages/board-room/src/room.ts`, a test fails for the admission check, stored timer and
 voting validation, the check before presence, the final live check, the final expiry, grant, lock and
-connection checks, and projections built before those final checks. Two changes fail no test: removing
-the final generation check, whose values the live check before it already compares, and making the
-admission refresh non-strict.
+connection checks, and a voting projection built before the final live check or the grant check. Changes
+that fail no test include removing the final generation check, whose values the live check before it
+already compares; making the admission refresh non-strict; removing the grant and expiry checks before
+Spotlight recovery; and building only the Spotlight projection before the final live check.
 
 | Check (Node 26.13.1, npm 11.20.0) | Result |
 | --- | --- |

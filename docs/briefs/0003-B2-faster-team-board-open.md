@@ -1,7 +1,7 @@
 BRIEF VERSION: 0003-B2 v1 (2026-11-28)
 # 0003-B2 — Speed up opening a team board
 
-Status: Implemented, awaiting independent review
+Status: Implemented, independently reviewed and merged
 
 ## Outcome
 
@@ -85,3 +85,19 @@ No dependencies were added. Full suites, browser checks and hosted post-fix
 timings were outside this implementation run. An independent review of the
 candidate and maintainer merge precede the team-preview deployment and
 authenticated hosted measurement.
+
+### Follow-up: join check tests (2026-11-29)
+
+Branch: `claude/0003-B2-join-check-tests`. Test-only, on `2a4b704`; no product source changes.
+TJ-U01–TJ-U11 in `tests/team-join.test.mjs` pin criteria 1 and 2. With one check removed at a time
+from `packages/board-room/src/room.ts`, a test fails for the admission check, the check before
+presence, the final live check, and the final expiry, grant, lock and connection checks. The final
+generation check has no test: the live check before it already compares the same values.
+
+| Check (Node 26.13.1, npm 11.20.0) | Result |
+| --- | --- |
+| `node --test tests/team-join.test.mjs` | 11 of 11 passed |
+| `npm test` | 1,589 passed |
+| `npm run typecheck` | Passed |
+
+Server suites, browser and hosted checks were not run for this follow-up.

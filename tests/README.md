@@ -198,6 +198,13 @@ labels, storage migration, join holds and departure ordering. The new
 repairs, guarded undo and the shared client's injected transport and clock.
 Both run with `npm test` without Supabase.
 
+## Team board join checks (0003-B2)
+
+TJ-U01–TJ-U11 in `tests/team-join.test.mjs` run the real room while its access sources change during a join. The join's
+live checks overlap, so each test targets what one of them alone stops: admission before the ticket, the check before
+presence, the final live check, and the recipient's expiry, grant, lock and connection just before the joined frame. They
+run with `npm test` without Supabase.
+
 `tests/server/shared.test.ts` adds S94–S115 to both server commands, using
 fresh independent identities per check and held transport queues for deterministic
 interleavings. It prints `SUMMARY-SHARED` and is silent for the Docker target.

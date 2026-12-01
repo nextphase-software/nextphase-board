@@ -1,0 +1,107 @@
+BRIEF VERSION: 0001-W28 v1 (2026-12-01)
+# 0001-W28 — Typefaces and lists in text
+
+Status: Draft for G2. Implementation starts on an explicitly launched milestone branch after this brief and its contracts are committed.
+
+## Outcome
+
+On single-user and team boards, text in a sticky, shape, text object or table cell can be set in Simple, Bookish, Technical or Scribbled, whole or in part, and its lines can be bulleted or numbered list items, nested and wrapped.
+
+## Requirements
+
+Read [AGENTS.md](../../AGENTS.md), [CONTRIBUTING.md](../../CONTRIBUTING.md), [DESIGN.md](../../DESIGN.md) and these contracts. Inherited rules and limits apply except where they specify a change.
+
+| Owner | Governs |
+| --- | --- |
+| [Document v26](../architecture/0001-document-v26.md) | Schema 20, typeface runs |
+| [Interaction v56](../architecture/0001-interaction-v56.md) | Controls, list rules, keys, drawing |
+| [Web modules v54](../architecture/0001-web-modules-v54.md) | New modules, wiring, font loading, layout |
+| [Toolchain v7](../architecture/0001-toolchain-v7.md), [lock v6](../architecture/0001-dependency-lock-v6.json), [inventory v6](../architecture/0001-dependency-inventory-v6.json), [notices v4](../architecture/0001-runtime-notices-v4.txt), [v5](../architecture/0001-runtime-notices-v5.txt) | Font packages, build, licences |
+| [Sync v22](../architecture/0003-sync-v22.md), [API v20](../architecture/0003-api-v20.md), [storage v9](../architecture/0001-storage-v9.md), [board file v10](../architecture/0006-board-file-v10.md), [team templates v8](../architecture/0008-team-templates-v8.md) | Schema 20 acceptance |
+
+Behavior baseline is public `3292468`. Record the G2 prerequisite base separately.
+
+## Deliverables and boundaries
+
+Outside the named new controls, the existing screens' markup stays exactly as at the base: the reviewer's A–J comparison allows only the masks listed under validation. The Typeface button, its menu and the Bulleted list button in the context bar, table bar and Objects panel are the named new controls. The A–J masks are: (1) those new nodes, removed before comparing; (2) the context and table bars' own left, width and fit, compared as the union of both builds' bar boxes; (3) saved records, board files and exports compared with `schemaVersion` read as 20 and every checksum recomputed from the compared document; the new panel nodes are hidden in both builds before capture. Feature screenshots are never masked. The character counts in the approved mock-up's frames 4 and 6 are illustrative: real prefixes count.
+
+One branch and worktree. New source files carry the project's SPDX header.
+
+- **New** `packages/board-rules/src/{typefaces,list-lines}.ts`, `apps/web/src/text-lists.ts`, `apps/web/src/typeface-fonts.ts`, `apps/web/src/ui/typeface-control.tsx`, `tests/typefaces.test.mjs`, `tests/text-lists.test.mjs`, `tests/server/typefaces.test.ts`.
+- **Build and dependencies** `apps/web/package.json`, `package-lock.json`, `apps/web/index.html`, `scripts/{build-web,serve-web,check-notices}.mjs`.
+- **Board rules** `packages/board-rules/src/{document,marks}.ts`, `packages/board-rules/src/objects/{table,registry,shape}.ts`.
+- **Shared document and room** `packages/board-sync/src/{codec,document-adapter,undo}.ts`, `packages/board-room/src/{edits,history,protocol,repair,room,snapshots}.ts`: run and version acceptance only.
+- **Server boundaries** `apps/server/src/routes/boards.ts`, `apps/server/src/templates.ts`.
+- **Web** `apps/web/src/{table.ts,table-format.ts,table-cell-clipboard.ts,text-runs.ts,text-links.ts,geometry.ts,icons.tsx,storage.ts,board-file.ts}`, `apps/web/src/state/{use-editing-commands,use-selection,use-page-keys,use-geometry-edits,use-object-layouts,use-export}.ts`, `apps/web/src/ui/{context-bar,table-format-controls,content-field,format-preview,objects-panel}.tsx`, `apps/web/src/scene/{note-body,shape-body,table-body,inline-editor}.tsx`, `apps/web/src/team/{hosted-board.ts,templates-rules.ts}`, `apps/web/style.css`.
+- **Test registration** `vitest.node.config.ts`, `vitest.workerd.config.ts` (the one new server suite in both lists).
+- **Focused regressions** `tests/{room,marks,text-runs,document,table-format,text-links,text-link-rules,board-file,storage,team-templates,board-export,modules,find}.test.mjs`, `tests/README.md`, `docs/guides/try-board.md`.
+- **Schema pins only** `tests/{activities,board-catalog,connector-styles,connectors,images,link-cards,mind-map,pages,room-imports,room-videos,shapes,strokes,tables,team-import,video}.test.mjs` and `tests/server/{drawing-layout,mind-maps,pages,shared,tables,text-links}.test.ts`. Move live and current pins and the next unsupported version (now 21) only; keep intentional old-version fixtures. Escalate if another path is needed.
+
+App.tsx is not changed (264 newlines). No dependency beyond the three named, no service or storage migration, no image file. Font files are never committed.
+
+## Acceptance and review scenarios
+
+Use a fresh named board per row, at 100 % zoom. **Place the text** means: choose the Sticky tool, click the canvas, type the lines, press Done. Fixture lines `F`: `Launch checklist`, `Book the room`, `Invite speakers and confirm their travel dates`, `Print badges`.
+
+| ID | Exercise and verify |
+| --- | --- |
+| N14-S1 | Place F in three stickies A, B and C (each: Sticky tool, click empty canvas, type F, Done). Select A, open Typeface: four rows in their faces, Simple ticked; choose Bookish: A draws in it and `Aa` takes the face. Repeat Technical, Scribbled, Simple, then one Undo reverses one choice. Set B to Technical; Shift-click A and B: `Mixed`, no tick; choose Scribbled: both change. Repeat a face on a Square and a text object. An empty sticky's two controls are disabled with `Add text first`. Reduce the window to 1,000 wide, select the Square: the Objects panel's Typeface select and Bulleted list button do the same. |
+| N14-S2 | Place F in a sticky; Bold on `room` and Link `https://example.com/` on `Print` while editing, then Done. Double-click, select `Launch`, choose Bookish: only it changes, Bold and the link stay. Done: the control reads `Mixed`; open the menu: no tick. Double-click, put the caret in line 2, choose Technical: all the text changes. |
+| N14-S3 | Place F with line 3 as `- Invite speakers and confirm their travel dates and hotel` typed as a bullet. Double-click, caret at the end of line 2, ⇧⌘8: only that line is a bullet and the button is pressed. Enter, type `Second`: an item. Enter, Enter: the empty item goes, a plain line stays. Type `- a`, Enter, `b`: items. Caret just after `b`'s prefix, Backspace: plain. Caret on `a`, Tab five times: level stops at 5; Shift+Tab six times: stops at 1. Done: items hang, line 3 wraps under its own text, the sticky grows. |
+| N14-S4 | Place one sticky with three plain lines. Double-click, caret in line 1, type at the end Enter, `1. one`, Enter, `two`, Enter, `three`: 1 to 3. Caret after item 1's text, Enter, type `new`: 1 to 4. Select `two` with its line break and delete it: renumbered 1 to 3. Select line 1 only, ⇧⌘7: 1 and the rest continue. Done; press Bulleted list: every line is a bullet; press again: none. |
+| N14-S5 | Square with three bullets, the first long, centred: each is centred with its bullet. Align right. Double-click, Bold one item's text, Strikethrough another's, Link a third's to `https://example.com/`, Done. Formatting and underline are on the words only; clicking the linked words opens the link. Drag a corner to 120 wide: the long item wraps, and shown items keep their bullets. |
+| N14-S6 | Draw a 4 × 4 table, fill the W4 fixture (`Task, Owner, Status, Due`; then its three rows). Click A2, Shift-click B3, Typeface Bookish, Bulleted list: four cells. Double-click A2: both controls are in the bar; caret at the end, Enter, type `x`: an item; Tab: B2 is edited; Done. Select A2:B3, Cell actions, Copy cells; click D4, Paste into cells; if the notice says to try the keyboard shortcut, click D4 once and press Cmd/Ctrl+V: faces and items arrive. Export selected cells as CSV: decoded fields start with `• ` (A2 and its added item are one quoted field). |
+| N14-S7 | In a fresh browser context, Network open, new board: no font request. Place a sticky, select it, open Objects and choose Scribbled in the Typeface select, then Bulleted list: only Caveat files are requested. Undo and Redo both changes. Save, reload, Save a copy to file, open it in a second fresh context: unchanged. In a third fresh context with the Caveat response held for two seconds, Export PNG waits and shows the face; Export PDF: faces and items as on the canvas. |
+| N14-S8 | Team board, Ana owner, Ben editor, Mia viewer. Ana places sticky A with Scribbled and a list. Ben places sticky B (Sticky tool, type one line, Done), double-clicks A after Ana finishes and adds an item: both converge. Mia selects A: neither control, and ⇧⌘8 does nothing. Ana saves a selection as a template and places it: faces stay. A room seeded at schema 19 from the baseline build's runtime, reopened on the candidate: after one edit and its save acknowledgement it serves schema 20. |
+
+| Criterion | Evidence that shows it |
+| --- | --- |
+| 0001-W28-AC01 | N14-S1, N14-S2, N14-S6, N14-S7, X14-W1, X14-W2 |
+| 0001-W28-AC02 | N14-S3, N14-S4, N14-S5, N14-S6, X14-W3, X14-W4 |
+| 0001-W28-AC03 | N14-S7, N14-S8, X14-W5, X14-W6, S486, S487 |
+
+## Guide rows
+
+Add one row to Part 1 and one to Part 2 of `docs/guides/try-board.md`.
+
+| Guide | Try | Expected |
+| --- | --- | --- |
+| Part 1 | Choose the Sticky tool, click the canvas, type `Plan`, Enter, `Book the big meeting room for Friday`, choose Done. Open Typeface and choose Bookish. Double-click the sticky, click at the end of the second line and press ⇧⌘8 (Ctrl+Shift+8). Press Enter, type `Another`, choose Done. | The text changes to the serif face. The second and third lines are bullets, and the long one wraps under its own text. |
+| Part 2 | Ana (owner) and Ben (editor) open the same board. Ana adds a sticky, types two lines, chooses Done and chooses Scribbled. Ben selects it and chooses Bulleted list. Mia (viewer) opens the board and clicks the sticky. | Everyone sees the handwriting face and both bullets. Mia has no Typeface or Bulleted list control. |
+
+## Existing checks
+
+- Tests pinning `system-ui`, the bar's control order, the 39 screen parts, the Table cell formatting CSS block, the `marks` key lists and the lock, inventory and notices versions are amended where, and only where, the contracts change them. X5-U17's, T-U28's and W27's CSS and App pins keep their other assertions.
+- `marks.test` and `text-runs.test` keep every current assertion for text without a face or an item.
+
+## Focused check commands
+
+Use names beginning with the IDs.
+
+- **X14-W1** typeface rules: validation at schema 19 and 20, merge, remap, normalize, upgrade.
+- **X14-W2** controls: state and mixed, actions on objects, ranges and cells, disabled reasons, module counts.
+- **X14-W3** grammar, commands, numbering and keys in `text-lists.ts`, with runs and links kept.
+- **X14-W4** layout: hang, wrap, alignments, wide markers, cap, right-to-left cells, marker never underlined.
+- **X14-W5** travel: file, template, clipboard, export wait, font build output (file set and `fonts.css` against the packages).
+- **X14-W6** `room.test` loads a stored schema 19 board, built in the old shape (never by deleting keys from a current board) with styled cells and existing Y.Text identities, without the stack, and adopts schema 20 in one change.
+- **S486** room adoption to schema 20, refusal of a face below it, history deduplication, repair (both runners).
+- **S487** two peers editing a face and a list; viewer refusal; undo.
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm run typecheck
+node --test tests/typefaces.test.mjs tests/text-lists.test.mjs tests/marks.test.mjs tests/text-runs.test.mjs tests/document.test.mjs tests/table-format.test.mjs tests/tables.test.mjs tests/text-links.test.mjs tests/text-link-rules.test.mjs tests/board-file.test.mjs tests/storage.test.mjs tests/team-templates.test.mjs tests/board-catalog.test.mjs tests/board-export.test.mjs tests/modules.test.mjs tests/find.test.mjs tests/room.test.mjs
+npm run test:server:node -- tests/server/typefaces.test.ts -t 'S486|S487'
+npm run test:server:workerd -- tests/server/typefaces.test.ts -t 'S486|S487'
+npm run build
+npm run build:fixtures
+npm run build:server
+npm run audit:licenses
+git diff --check
+```
+
+The independent review runs this scenario on the exact candidate in Chrome, and once on the baseline, where its rows must fail. Regression slices: W27 links in text and W4 cell formatting. Check Safari for the faces and the list keys. No broader matrix is preauthorized.
+
+## Implementation record
+
+Append the branch, prerequisite revision, validated source revision, commands and results, exclusions and final tip.

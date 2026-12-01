@@ -202,7 +202,7 @@ check(26, 'cross-page find uses page order, current-page first, wrapping and the
   assert.equal(s.resultPageLine(without,{current:results[0],removed:null}),'');
   const faded=find.fadedIds(drawn(b).filter(o=>o.page===first),results,new Set());assert.equal(faded.size,0);
 });
-check(27, 'storage and board files accept 13–19, classify 20 as newer, and preserve all pages', async () => {
+check(27, 'storage and board files accept 13–20, classify 21 as newer, and preserve all pages', async () => {
   const {s,board}=await fixture(),{writeBoardFile,readBoardFile}=await load('apps/web/src/board-file.ts'),{decode,digest}=await load('apps/web/src/storage.ts');
   const file=raw=>({size:Buffer.byteLength(raw),arrayBuffer:async()=>new TextEncoder().encode(raw).buffer});
   assert.deepEqual(await readBoardFile(file(await writeBoardFile(board))),board);

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Dispatch, RefObject, SetStateAction, SyntheticEvent } from "react";
-import { flushSync } from "react-dom";
 import { count, type ItemV12 as Item, validText } from "nextphase-board-rules/document.ts";
 import { objectType, hasText, isTable, isMindNode } from "nextphase-board-rules/objects/registry.ts";
 import { codePointOffset, type TextSelection } from "nextphase-board-rules/marks.ts";
@@ -9,19 +8,18 @@ import { editorName, tableKey } from "../table";
 import type { TableEntry } from "../table";
 import type { CellAddress } from "nextphase-board-rules/objects/registry.ts";
 import type { TableItem } from "nextphase-board-rules/document.ts";
-import { editRange, isMac, toUnits, type EditorLinks } from "../text-links";
-import { listKey, listShortcut, numberInput, type ListEdit, type Range, type TextAction } from "../text-lists";
+import { editRange, editTextField, isMac, textFieldEdits, toUnits, type EditorLinks, type TextFieldChange, type TextFieldEdit } from "../text-links";
+import { listKey, listShortcut, numberInput, type ListEdit, type TextAction } from "../text-lists";
 import { dismissObjectTypeface } from "./typeface-control";
 import { fieldTypeface, fontFamily } from "../typeface-fonts";
 
 type Edit = { start: number; end: number };
 const selection = (field: HTMLTextAreaElement) => ({ start: codePointOffset(field.value, field.selectionStart),
   end: codePointOffset(field.value, field.selectionEnd) });
-type ListResult = Range | false | void;
-function applyList(field: HTMLTextAreaElement, apply: () => ListResult) {
-  const result = flushSync(apply);
-  if (result && field.isConnected)
-    field.setSelectionRange(toUnits(field.value, result.start), toUnits(field.value, result.end));
+type ListResult = ReturnType<TextFieldEdit>;
+const pendingRanges = new WeakMap<HTMLTextAreaElement, TextFieldChange & { target: string }>();
+function restoreRange(field: HTMLTextAreaElement, { text, range }: TextFieldChange) {
+  field.setSelectionRange(toUnits(text, range.start), toUnits(text, range.end));
 }
 
 function selectionHighlight(overlay: HTMLDivElement, field: HTMLTextAreaElement, range: Edit) {
@@ -116,6 +114,29 @@ export function ContentField({
   changeText, setComposing, setDrafts, commitText, finishTextSession, setInline,
   setTextSelection, toggleFormat, links, textSelection,
 }: Props) {
+  function bindField(field: HTMLTextAreaElement | null, cell?: CellAddress) {
+    editor.current = field;
+    if (cell) tableEntry.editor.current = field;
+    if (!field) return;
+    const target = [item?.generation, cell?.row, cell?.column].join(":");
+    // React attaches the ref after updating the controlled value.
+    const pending = pendingRanges.get(field);
+    if (pending) {
+      pendingRanges.delete(field);
+      if (pending.target === target && pending.text === field.value) restoreRange(field, pending);
+    }
+    textFieldEdits.set(field, edit => {
+      const result = edit();
+      if (!result || !field.isConnected) return;
+      if (field.value === result.text) restoreRange(field, result);
+      else pendingRanges.set(field, { ...result, target });
+    });
+    return () => {
+      textFieldEdits.delete(field);
+      if (editor.current === field) editor.current = null;
+      if (cell && tableEntry.editor.current === field) tableEntry.editor.current = null;
+    };
+  }
   if (item && isTable(item)) {
     const draft = tableEntry.draft;
     if (!inline || !draft || draft.cell.id !== item.id) return null;
@@ -123,7 +144,7 @@ export function ContentField({
     const highlight = links?.highlight ?? (range && range.start < range.end ? range : undefined);
     const close = () => { finishTextSession(); setInline(false); };
     return <>
-    <textarea key={draft.cell.row + ":" + draft.cell.column} ref={field => { editor.current = field; tableEntry.editor.current = field; }}
+    <textarea key={draft.cell.row + ":" + draft.cell.column} ref={field => bindField(field, draft.cell)}
       className={"table-textarea" + (draft.marks.length ? " table-styled-text" : "") + (links?.open ? " link-open" : "")}
       aria-label={editorName(item, draft.cell, tableName)} dir="auto" placeholder="Add text" value={draft.text}
       readOnly={readOnly || busy} onChange={e => {
@@ -132,7 +153,7 @@ export function ContentField({
         if (range && inputType) tableEntry.editRange.current = editRange(range, inputType, before, e.currentTarget.value);
         const field = e.currentTarget;
         const list = composing || tableEntry.composition.current ? null : numberInput(before, field.value, selection(field), inputType);
-        if (list?.splices.length) applyList(field, () => changeCell(field.value, list));
+        if (list?.splices.length) editTextField(field, () => changeCell(field.value, list));
         else changeCell(field.value);
       }}
       onFocus={e => tableEntry.setRange(selection(e.currentTarget))}
@@ -161,7 +182,7 @@ export function ContentField({
           const field = e.currentTarget, list = listKey(field.value, selection(field), e, true);
           if (list) {
             e.preventDefault();
-            if (list.splices.length) applyList(field, () => changeCell(field.value, list, true));
+            if (list.splices.length) editTextField(field, () => changeCell(field.value, list, true));
             return;
           }
         }
@@ -187,7 +208,7 @@ export function ContentField({
         setComposing(false);
         const field = e.currentTarget, value = field.value;
         const list = numberInput(tableEntry.composition.current?.base ?? draft.text, value, selection(field), "insertComposition");
-        if (list.splices.length) applyList(field, () => finishCellComposition(value, e.data, list));
+        if (list.splices.length) editTextField(field, () => finishCellComposition(value, e.data, list));
         else finishCellComposition(value, e.data);
       }}
       onBlur={e => {
@@ -222,7 +243,7 @@ export function ContentField({
         id="content"
         className={links?.open ? "link-open" : undefined}
         style={panelFamily && panelFamily !== "system-ui" ? { fontFamily: panelFamily } : undefined}
-        ref={editor}
+        ref={bindField}
         aria-label={inline ? label === "Name" ? "Edit selected name on canvas" : "Edit selected object on canvas" : label}
         value={text}
         placeholder={inline && type?.ends || node ? "Add text" : undefined}
@@ -241,7 +262,7 @@ export function ContentField({
               const list = listKey(field.value, selection(field), e);
               if (list) {
                 e.preventDefault();
-                if (list.splices.length) applyList(field, () => changeText(field.value, undefined, list, true));
+                if (list.splices.length) editTextField(field, () => changeText(field.value, undefined, list, true));
                 return;
               }
             }
@@ -272,7 +293,7 @@ export function ContentField({
             ? editRange(textSelection, inputType, text, value) : undefined;
           if (type?.richText && !composing && !(e.nativeEvent as InputEvent | undefined)?.isComposing) {
             const field = e.currentTarget, list = numberInput(text, value, selection(field), inputType);
-            if (list.splices.length) { applyList(field, () => changeText(value, edit, list)); return; }
+            if (list.splices.length) { editTextField(field, () => changeText(value, edit, list)); return; }
           }
           if (edit) changeText(value, edit); else changeText(value);
         }}
@@ -288,7 +309,7 @@ export function ContentField({
           if (item && validText(value, limit) && !readOnly) {
             if (type?.richText) {
               const field = e.currentTarget, list = numberInput(item.text!, value, selection(field), "insertComposition");
-              if (list.splices.length) { applyList(field, () => commitText(selectedId, value, edit, list)); return; }
+              if (list.splices.length) { editTextField(field, () => commitText(selectedId, value, edit, list)); return; }
             }
             if (edit) commitText(selectedId, value, edit); else commitText(selectedId, value);
           }

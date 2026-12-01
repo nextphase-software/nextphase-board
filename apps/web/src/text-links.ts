@@ -171,6 +171,17 @@ export function editRange(selection: Range, inputType: string | undefined, befor
 }
 export const toUnits = (text: string, offset: number) => Array.from(text).slice(0, Math.max(0, offset)).join("").length;
 
+export type TextFieldChange = { text: string; range: Range };
+export type TextFieldEdit = () => TextFieldChange | false | void;
+// A mounted field owns the timing of the value update and range restoration.
+export const textFieldEdits = new WeakMap<HTMLTextAreaElement, (edit: TextFieldEdit) => void>();
+
+export function editTextField(field: HTMLTextAreaElement | null, edit: TextFieldEdit) {
+  const apply = field && textFieldEdits.get(field);
+  if (apply) apply(edit);
+  else edit();
+}
+
 export type LinkPress = { board: string; page: string; id: string; run: Range; href: string; address: string; cell?: CellLink };
 export type LinkPointer = {
   move(point: Point, event: { buttons: number; pointerType: string }): void;

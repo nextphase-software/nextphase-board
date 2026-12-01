@@ -235,3 +235,80 @@ test("X14-W5 font needs settle by character and a failed key keeps its fallback"
   assert.equal(requests.length, 3);
   assert.equal(settled, 3);
 });
+
+test("X14-W2 list commands restore the mounted object's and cell's range after the value updates", async t => {
+  const compiled = await build({
+    stdin: { contents: 'export { ContentField } from "./ui/content-field"; export { useEditingCommands } from "./state/use-editing-commands"; export { useExport } from "./state/use-export";',
+      resolveDir: new URL("../apps/web/src/", import.meta.url).pathname, loader: "ts" },
+    bundle: true, write: false, format: "esm", platform: "node", jsx: "automatic",
+    plugins: [{ name: "field-timing", setup(plugin) {
+      plugin.onResolve({ filter: /^react(?:\/jsx-runtime)?$/ }, ({ path }) => ({ path: import.meta.resolve(path), external: true }));
+      plugin.onResolve({ filter: /^react-dom(?:\/|$)/ }, ({ importer }) => {
+        assert.fail("Renderer dependency in " + importer);
+      });
+    } }],
+  });
+  const { ContentField, useEditingCommands } = await import("data:text/javascript;base64," + Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { board, note, table, address } = fixture();
+  const input = "Check 💡";
+  const item = { ...note, text: input, marks: [] };
+  const current = { ...board, objects: [item, table] };
+  const cell = { ...address, id: table.id, kind: "cell" };
+  const selection = { start: [...input].length, end: [...input].length };
+  const model = { current }, editor = { current: null }, commits = [];
+  const ports = {
+    model, selected: new Set([item.id]), scene: { current: null }, displayedObjects: current.objects,
+    editor, clipboardState: { readOnly: false }, editingState: {}, selectionReason: "", commandReason: "",
+    lineCount: () => 1, setInline() {}, setDrafts() {}, growTableRows: candidate => candidate,
+    commit(next) { model.current = next; commits.push(next); return next; },
+  };
+  function commands() {
+    let handlers;
+    renderToStaticMarkup(createElement(function Commands() {
+      handlers = useEditingCommands(ports);
+      return null;
+    }));
+    return handlers;
+  }
+  const restored = [], field = {
+    isConnected: true, value: input, selectionStart: input.length, selectionEnd: input.length,
+    setSelectionRange(start, end) { restored.push([this.value, start, end]); },
+  };
+  const prior = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { value: { activeElement: field }, configurable: true });
+  t.after(() => prior ? Object.defineProperty(globalThis, "document", prior) : delete globalThis.document);
+
+  const attach = props => ContentField({ editor, inline: true, text: input, ...props }).props.children
+    .find(child => child?.type === "textarea").props.ref(field);
+  const detachObject = attach({ item });
+  commands().toggleFormat("bullet");
+  assert.deepEqual(restored, []);
+  detachObject();
+  assert.equal(editor.current, null);
+  field.value = model.current.objects[0].text;
+  attach({ item: model.current.objects[0] })();
+  assert.deepEqual(restored, [["• Check 💡", 10, 10]]);
+  assert.equal(commits.length, 1);
+
+  const draft = { cell, text: input, marks: [], style: {} };
+  const tableEntry = {
+    draft, current: { current: draft }, range: { current: selection }, editor: { current: null }, surfaceRevision: { current: 0 },
+    setRange(next) { this.range.current = next; },
+    setDraft(next) { this.current.current = next; },
+  };
+  Object.assign(ports, { tableEntry, tableSelection: cell, selected: new Set([table.id]) });
+  field.value = input;
+  const detachCell = attach({ item: table, tableEntry, tableName: "Plan" });
+  commands().tableFormat.apply({ kind: "list", value: "number" });
+  assert.equal(restored.length, 1);
+  detachCell();
+  field.value = tableEntry.current.current.text;
+  tableEntry.draft = tableEntry.current.current;
+  attach({ item: table, tableEntry, tableName: "Plan" })();
+  assert.deepEqual(restored.at(-1), ["1. Check 💡", 11, 11]);
+  assert.deepEqual(tableEntry.range.current, { start: 10, end: 10 });
+  assert.equal(commits.length, 1, "the cell change stays in its draft");
+  assert.equal(tableEntry.editor.current, null);
+});

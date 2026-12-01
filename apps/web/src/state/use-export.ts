@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useRef, useState, type RefObject } from "react";
-import { flushSync } from "react-dom";
 import type { BoardV14 } from "nextphase-board-rules/document.ts";
 import { videoFrame } from "../video.ts";
 import { isMedia, isVideo } from "nextphase-board-rules/objects/registry.ts";
@@ -101,16 +100,22 @@ const boardIdentity = ({ board, hosted }: Pick<Input<LayoutMap>, "board" | "host
 export function useExport<Layouts extends LayoutMap>(input: Input<Layouts>) {
   const latest = useRef(input);
   latest.current = input;
-  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const dialog = useRef<Dialog | null>(null);
+  const [, redrawDialog] = useState(0);
   const [running, setRunning] = useState(false);
   const activeRun = useRef(false);
   const { hosted, busy, composing, tidyOpen, scene, boardButton, setPanel } = input;
   const opening = () => exportOpening({
     ...access(hosted), voting: !!hosted?.voting.mode, busy,
     composing: composing || !!scene.current?.querySelector(".inline textarea"),
-    tidyOpen, dialogOpen: !!dialog, running: activeRun.current,
+    tidyOpen, dialogOpen: !!dialog.current, running: activeRun.current,
     historyLocked: !!(hosted?.history.previewing || hosted?.history.locked),
   });
+
+  function setDialog(next: Dialog | null) {
+    dialog.current = next;
+    redrawDialog(n => n + 1);
+  }
 
   function openFrom(returnFocus: HTMLElement | null, fromPanel = false) {
     const gate = opening();
@@ -125,18 +130,24 @@ export function useExport<Layouts extends LayoutMap>(input: Input<Layouts>) {
     return true;
   }
 
-  function close() {
-    if (!dialog) return;
-    flushSync(() => setDialog(null));
-    if (dialog.returnFocus?.isConnected) dialog.returnFocus.focus();
+  function close(previous: Dialog | null) {
+    if (!previous || dialog.current !== previous) return;
+    setDialog(null);
+    // Release the modal's focus trap before returning focus, even in a batched event.
+    scene.current?.closest("main")?.querySelector<HTMLDialogElement>("dialog.export-dialog[open]")?.close();
+    if (previous.returnFocus?.isConnected) previous.returnFocus.focus();
   }
 
   function change<K extends keyof ExportChoices>(key: K, value: ExportChoices[K]) {
-    setDialog(current => current && { ...current, choices: { ...current.choices, [key]: value } });
+    const current = dialog.current;
+    if (!current) return;
+    current.choices = { ...current.choices, [key]: value };
+    redrawDialog(n => n + 1);
   }
 
   async function run() {
-    if (!dialog || activeRun.current) return;
+    const currentDialog = dialog.current;
+    if (!currentDialog || activeRun.current) return;
     const frozen = latest.current;
     const surface = frozen.scene.current, id = boardIdentity(frozen);
     const stillCurrent = () => {
@@ -144,9 +155,9 @@ export function useExport<Layouts extends LayoutMap>(input: Input<Layouts>) {
       return !!surface?.isConnected && surface === current.scene.current &&
         boardIdentity(current) === id && allowedToExport(access(current.hosted));
     };
-    if (!stillCurrent()) { close(); return; }
+    if (!stillCurrent()) { close(currentDialog); return; }
 
-    const { choices, hasSelection } = dialog;
+    const { choices, hasSelection } = currentDialog;
     const area = hasSelection ? choices.area : "Entire page";
     const objects = includedObjects(frozen.objects, frozen.page, area, frozen.selected);
     const name = exportFileName(frozen.board.title, choices.type);
@@ -156,7 +167,7 @@ export function useExport<Layouts extends LayoutMap>(input: Input<Layouts>) {
     activeRun.current = true;
     setRunning(true);
     try {
-      close();
+      close(currentDialog);
       const needs = choices.type === "CSV" ? [] : boardFontNeeds(frozen.board.objects);
       let layouts: Layouts = frozen.objectLayouts;
       let drawn = objects;
@@ -220,7 +231,7 @@ export function useExport<Layouts extends LayoutMap>(input: Input<Layouts>) {
     }
   }
 
-  const gate = opening();
+  const gate = opening(), displayedDialog = dialog.current;
   return {
     open: () => openFrom(scene.current),
     openShortcut(exportCells: () => "handled" | "blocked" | "fall-through") {
@@ -234,6 +245,10 @@ export function useExport<Layouts extends LayoutMap>(input: Input<Layouts>) {
       disabled: gate.disabled || running,
       open: (_clicked: HTMLButtonElement) => openFrom(boardButton.current, true),
     },
-    dialog: { choices: dialog?.choices, hasSelection: dialog?.hasSelection ?? false, change, close, run },
+    dialog: {
+      get choices() { return dialog.current?.choices; },
+      get hasSelection() { return dialog.current?.hasSelection ?? false; },
+      change, close: () => close(displayedDialog), run,
+    },
   };
 }

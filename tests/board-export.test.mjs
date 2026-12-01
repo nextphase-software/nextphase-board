@@ -866,3 +866,30 @@ test("X14-W5 picture export waits for captured font needs, then measures the cap
   assert.notEqual(drawing.objectLayouts, stale);
   assert(drawing.objectLayouts.get(object.id).height > 240);
 });
+
+test("X14-W5 closing export releases the native modal before restoring focus", async t => {
+  const modules = await harnessModules(), { board } = await fixture();
+  const h = hook(t, modules, board), events = [];
+  const modal = { open: true, close() {
+    this.open = false;
+    events.push("close");
+    h.current.dialog.close(); // A native close notification must not restore focus again.
+  } };
+  h.canvas.closest = selector => selector === "main" ? {
+    querySelector: selector => selector === "dialog.export-dialog[open]" && modal.open ? modal : null,
+  } : null;
+  h.canvas.onFocus = () => {
+    assert.equal(modal.open, false);
+    assert.equal(h.current.dialog.choices, undefined);
+    events.push("focus");
+  };
+  h.open();
+  const lateClose = h.current.dialog.close;
+  h.close();
+  assert.deepEqual(events, ["close", "focus"]);
+  modal.open = true;
+  h.open();
+  lateClose();
+  assert.equal(modal.open, true);
+  assert(h.current.dialog.choices);
+});

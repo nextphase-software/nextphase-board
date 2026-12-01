@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useRef, useState, type ClipboardEvent, type Dispatch, type DragEvent, type RefObject, type SetStateAction } from "react";
-import { flushSync } from "react-dom";
 import { count, tableCellCount, type Board as SavedBoard, type BoardV14 as Board, type ItemV14 as Item } from "nextphase-board-rules/document.ts";
 import { catalog } from "../activities/catalog";
 import { activityPreview, insertActivity, readActivity, type Activity, type Preview } from "../activities";
 import { codePointOffset, formatted, setTypeface, toggle } from "nextphase-board-rules/marks.ts";
-import { applySplices, listAlternatives, listPressed, toggleList, type Range, type TextAction } from "../text-lists";
-import { toUnits } from "../text-links";
+import { applySplices, listAlternatives, listPressed, toggleList, type TextAction } from "../text-lists";
+import { editTextField, type TextFieldChange } from "../text-links";
 import { deleteObject, duplicate, record, redo, undo, type History } from "../history";
 import { savedHeight, type ResolvedItem } from "../geometry";
 import { textUnits, type Style } from "nextphase-board-rules/styles.ts";
@@ -616,8 +615,11 @@ export function useEditingCommands({
           const changed = setCell(table, draft.cell, next.text, next.marks);
           const candidate = growTableRows(setTableCellStyle(changed, draft.cell, { ...cellStyle(table, draft.cell), ...draft.style }));
           if (!withinBoardLimit({ ...model.current, objects: model.current.objects.map(o => o === table ? candidate : o) })) continue;
-          flushSync(() => { tableEntry!.setDraft(next); tableEntry!.setRange(change.range); });
-          restoreRange(tableEntry!.editor.current, change.range);
+          editTextField(tableEntry!.editor.current, () => {
+            tableEntry!.setDraft(next);
+            tableEntry!.setRange(change.range);
+            return { text: next.text, range: change.range };
+          });
           break;
         }
       } else {
@@ -711,9 +713,6 @@ export function useEditingCommands({
     try { validateTableEdit(board, !hosted); return true; }
     catch { return false; }
   }
-  function restoreRange(field: HTMLTextAreaElement | null, range: Range) {
-    if (field?.isConnected) field.setSelectionRange(toUnits(field.value, range.start), toUnits(field.value, range.end));
-  }
   function toggleFormat(flag: TextAction) {
     if (selectedTable()) {
       if (typeof flag === "object") applyFormat({ kind: "typeface", value: flag.typeface });
@@ -731,7 +730,7 @@ export function useEditingCommands({
       const targets = board.objects.filter(hasRectangle).filter(hasText)
         .filter(o => selected.has(o.id) && objectType(o.type).richText && o.text.length > 0);
       if (!targets.length || editing && field.value !== targets[0].text) return;
-      let candidate = board, nextRange: Range | undefined;
+      let candidate = board, fieldChange: TextFieldChange | undefined;
       const remove = typeof flag === "string" && listPressed(targets.map(o => ({ text: o.text, range })), flag);
       function admit(next: typeof targets[number]) {
         if (objectType(next.type).growsWithText)
@@ -752,7 +751,7 @@ export function useEditingCommands({
             if (!change.splices.length) continue;
             const changed = applySplices(o.text, o.marks, change.splices);
             if (count(changed.text) > objectType(o.type).textLimit || !admit({ ...o, ...changed })) continue;
-            nextRange = change.range;
+            fieldChange = { text: changed.text, range: change.range };
             break;
           }
         }
@@ -768,11 +767,10 @@ export function useEditingCommands({
           }
           return drafts;
         });
+        return fieldChange;
       };
-      if (editing && nextRange) {
-        flushSync(apply);
-        restoreRange(field, nextRange);
-      } else apply();
+      if (editing && fieldChange) editTextField(field, apply);
+      else apply();
       return;
     }
     finishTextSession();

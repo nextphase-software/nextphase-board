@@ -79,7 +79,7 @@ export function useGeometryEdits({
           validateTableEdit(next, true);
           if (commit(next)) {
             setDrafts(d => ({ ...d, [id]: content.text }));
-            return change.range;
+            return { text: content.text, range: change.range };
           }
         } catch { /* A numbering change beyond a board limit leaves the native edit. */ }
       }
@@ -164,7 +164,7 @@ export function useGeometryEdits({
         try {
           validateTableEdit({ ...board, objects: board.objects.map(o => o === table ? next : o) }, true);
           tableEntry.setDraft({ ...draft, ...content });
-          return change.range;
+          return { text: content.text, range: change.range };
         } catch { /* The unchanged draft or the native input remains available. */ }
       }
     }

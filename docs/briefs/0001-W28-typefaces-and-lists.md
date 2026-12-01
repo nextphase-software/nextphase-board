@@ -288,3 +288,30 @@ branch tip at handoff.
 - `tests/board-export.test.mjs`
 - `tests/typefaces.test.mjs`
 - `docs/briefs/0001-W28-typefaces-and-lists.md`
+
+### Schema 20 test pin follow-up
+
+| Item | Revision or result |
+| --- | --- |
+| Milestone branch | `codex/0001-W28-typefaces-and-lists` |
+| Previous record tip | `d3ab699714918b299c1d98c918e781cbf4988db5` |
+| Validated test revision | `983feb23526e4fa21945bb23efabdcb0a8ca68cc` |
+| Toolchain | Node 26.13.0 and npm 11.20.0 |
+| Dependencies | No additions or changes |
+
+S429 now expects schema 20 in the single stored-room adoption delta,
+matching the live export assertion beside it. P2-U27's title now
+reflects the schema 20 and 21 expectations in its body. The two test
+edits are in `tests/server/tables.test.ts` and `tests/pages.test.mjs`.
+Production code and the intentional older-schema fixtures are unchanged.
+
+| Command | Result |
+| --- | --- |
+| `npm test` | Exit 0. 1,611 passed, 0 failed, 0 skipped. |
+| `npm run typecheck` | Exit 0 across five workspaces. |
+| `git diff --check` | Exit 0. No whitespace errors. |
+
+The Node and workerd server suites were unrun in this follow-up. Both
+public-boundary hooks passed. Git reported a nonfatal packed-ref
+maintenance warning. The branch ref was verified, and the commit
+containing this record is the final branch tip at handoff.

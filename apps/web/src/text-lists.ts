@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { listItem, type ListKind } from "nextphase-board-rules/list-lines.ts";
-import { remap, remapCellMarks, type CellMark, type Flag, type Mark } from "nextphase-board-rules/marks.ts";
+import { formatListPrefix, remap, remapCellMarks, type CellMark, type Flag, type Mark } from "nextphase-board-rules/marks.ts";
 import type { Typeface, TypefaceState } from "nextphase-board-rules/typefaces.ts";
 
 export type TextAction = Flag | ListKind | { typeface: Typeface | undefined };
 export type SelectionFormats = Record<Flag, boolean> & { typeface: TypefaceState; list: boolean; hasText: boolean };
 export type Range = { start: number; end: number };
-export type Splice = Range & { text: string };
+export type Splice = Range & { text: string; prefixOffset?: number };
 export type ListEdit = { splices: Splice[]; range: Range; fallback?: Omit<ListEdit, "fallback"> };
 const length = (text: string) => [...text].length;
 const prefix = (kind: ListKind, level: number, number = 1) =>
@@ -113,7 +113,8 @@ export function toggleList(text: string, kind: ListKind, range?: Range, remove =
     const previous = old?.prefix ?? (row.blank ? row.text : "");
     if (next === previous) continue;
     if (kind === "number" && !remove && old?.kind !== "number") reset.add(row.index);
-    splices.push({ start: row.start, end: row.start + length(previous), text: next });
+    splices.push({ start: row.start, end: row.start + length(previous), text: next,
+      ...(remove ? {} : { prefixOffset: 0 }) });
   }
   const all = lines(text);
   if (splices.length) for (const row of rows) {
@@ -149,7 +150,7 @@ export function listKey(text: string, range: Range, key: ListKey, cell = false):
       const level = Math.min(5, Math.max(1, item.level + (key.shiftKey ? -1 : 1)));
       if (level === item.level) return [];
       if (item.number !== undefined) reset.add(line.index);
-      return [{ start: line.start, end: line.start + item.prefix.length, text: prefix(item.kind, level, item.number) }];
+      return [{ start: line.start, end: line.start + item.prefix.length, text: prefix(item.kind, level, item.number), prefixOffset: 0 }];
     });
     if (!splices.length) return { splices, range };
     const changed = new Set(selected.map(line => line.index));
@@ -182,7 +183,7 @@ export function listKey(text: string, range: Range, key: ListKey, cell = false):
   const insertion = "\n" + prefix(item.kind, item.level, item.number === undefined ? undefined : Math.min(999, item.number + 1));
   reset.add(row.index + 1);
   changed.add(row.index + 1);
-  return finish(text, [{ start, end, text: insertion }], range, changed, reset, start + insertion.length);
+  return finish(text, [{ start, end, text: insertion, prefixOffset: 1 }], range, changed, reset, start + insertion.length);
 }
 
 export function numberInput(before: string, after: string, range: Range, inputType = ""): ListEdit {
@@ -216,6 +217,8 @@ export function applySplices(text: string, marks: readonly Mark[], splices: read
   for (const splice of splices) {
     const next = replace(text, splice);
     current = cell ? remapCellMarks(current, text, next, splice) : remap(current, text, next, splice, true);
+    if (splice.prefixOffset !== undefined)
+      current = formatListPrefix(current, next, splice.start + splice.prefixOffset, splice.start + length(splice.text));
     text = next;
   }
   return { text, marks: current };

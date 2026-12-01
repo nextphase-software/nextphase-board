@@ -86,14 +86,14 @@ test("X14-W2 a cell range reports mixed faces and applies one face without chang
 
 test("X14-W2 control orders, disabled reasons, object actions and viewer visibility use the existing surfaces", async t => {
   const compiled = await build({
-    stdin: { contents: 'export { TableFormatControls } from "./ui/table-format-controls"; export { useSelection } from "./state/use-selection"; export { useEditingCommands } from "./state/use-editing-commands";',
+    stdin: { contents: 'export { TableFormatControls } from "./ui/table-format-controls"; export { TypefaceControl } from "./ui/typeface-control"; export { useSelection } from "./state/use-selection"; export { useEditingCommands } from "./state/use-editing-commands";',
       resolveDir: new URL("../apps/web/src/", import.meta.url).pathname, loader: "ts" },
     bundle: true, write: false, format: "esm", platform: "node", jsx: "automatic",
     plugins: [{ name: "react", setup(plugin) {
       plugin.onResolve({ filter: /^(?:react|react\/jsx-runtime|react-dom)$/ }, ({ path }) => ({ path: import.meta.resolve(path), external: true }));
     } }],
   });
-  const { TableFormatControls, useSelection, useEditingCommands } = await import("data:text/javascript;base64," + Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+  const { TableFormatControls, TypefaceControl, useSelection, useEditingCommands } = await import("data:text/javascript;base64," + Buffer.from(compiled.outputFiles[0].text).toString("base64"));
   const { createElement } = await import("react");
   const { renderToStaticMarkup } = await import("react-dom/server");
   const { board, table, note, address } = fixture();
@@ -139,6 +139,65 @@ test("X14-W2 control orders, disabled reasons, object actions and viewer visibil
   ports.clipboardState.readOnly = true;
   action({ typeface: "bookish" });
   assert.deepEqual(commits, [true, true]);
+
+  await t.test("X14-W2 face then list keeps Bookish ticked and Bold pressed in objects and cells", () => {
+    const text = "Plan launch";
+    const objectFlags = { bold: true, italic: true, strike: true };
+    const cellFlags = { bold: true, strike: true, color: "blue" };
+    const firstWord = flags => [
+      { start: 0, end: 4, ...flags, link: href },
+      { start: 4, end: text.length, ...flags },
+    ];
+    const markedNote = { ...note, text, marks: firstWord(objectFlags) };
+    const objectModel = { current: { ...board, objects: [markedNote, table] } };
+    const objectPorts = { ...ports, model: objectModel, editor: { current: null }, displayedObjects: objectModel.current.objects,
+      clipboardState: { readOnly: false }, setDrafts() {}, commit(next) { objectModel.current = next; return next; } };
+    let formatObject;
+    renderToStaticMarkup(createElement(function ObjectCommands() {
+      formatObject = useEditingCommands(objectPorts).toggleFormat;
+      return null;
+    }));
+    formatObject({ typeface: "bookish" });
+    const objectBefore = objectModel.current.objects[0].marks;
+    formatObject("bullet");
+    const markedList = objectModel.current.objects[0];
+    assert.equal(markedList.text, "• " + text);
+    assert.deepEqual(segments(markedList.text, markedList.marks), [
+      { text: "• ", ...objectFlags, typeface: "bookish" },
+      { text: "Plan", ...objectFlags, typeface: "bookish", link: href },
+      { text: " launch", ...objectFlags, typeface: "bookish" },
+    ]);
+    const objectMarkup = renderToStaticMarkup(createElement(function ObjectControl() {
+      const selected = useSelection({ board: objectModel.current, drafts: {}, textSelection: null });
+      if (!selected.selected.size) { selected.setSelected(new Set([note.id])); return null; }
+      const { typeface, bold } = selected.selectionFormats;
+      assert.equal(typeface, "bookish");
+      assert.equal(bold, true);
+      return createElement(TypefaceControl, { face: typeface, visible: true });
+    }));
+    const bookishTick = /class="typeface-row" role="menuitemradio" aria-checked="true"><span[^>]*>✓<\/span><span[^>]*>Bookish<\/span>/;
+    assert.match(objectMarkup, bookishTick);
+    formatObject("bullet");
+    assert.deepEqual({ text: objectModel.current.objects[0].text, marks: objectModel.current.objects[0].marks }, { text, marks: objectBefore });
+
+    const markedTable = setCell(table, address, text, firstWord(cellFlags));
+    const chosen = formatTable(markedTable, selection, { kind: "typeface", value: "bookish" });
+    const list = { kind: "list", value: "bullet" };
+    const listed = formatTable(chosen, selection, list);
+    const listedCell = cellContent(listed, address);
+    assert.equal(listedCell.text, "• " + text);
+    assert.deepEqual(segments(listedCell.text, listedCell.marks), [
+      { text: "• ", ...cellFlags, typeface: "bookish" },
+      { text: "Plan", ...cellFlags, typeface: "bookish", link: href },
+      { text: " launch", ...cellFlags, typeface: "bookish" },
+    ]);
+    const listedState = tableFormatState(listed, selection);
+    assert.equal(listedState.typeface, "bookish");
+    assert.equal(listedState.bold, true);
+    assert.match(render(listedState), bookishTick);
+    assert.match(render(listedState), /aria-label="Bold" aria-pressed="true"/);
+    assert.deepEqual(cellContent(formatTable(listed, selection, list), address), cellContent(chosen, address));
+  });
 });
 
 test("X14-W5 board files, templates and the existing cell packet carry faces and prefixes", async () => {
@@ -234,6 +293,34 @@ test("X14-W5 font needs settle by character and a failed key keeps its fallback"
   assert.equal(fontFamily("Z", { typeface: "bookish" }), "system-ui");
   assert.equal(requests.length, 3);
   assert.equal(settled, 3);
+});
+
+test("X14-W5 a font load with no matching subset leaves later characters eligible", async t => {
+  const { fontFamily, needFonts, typefaceRevision } = await import("../apps/web/src/typeface-fonts.ts");
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const requests = [];
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { fonts: { load(font, text) {
+    requests.push({ font, text });
+    return text === "字" ? [] : [{}];
+  } } } });
+  t.after(() => previous ? Object.defineProperty(globalThis, "document", previous) : delete globalThis.document);
+
+  const style = { typeface: "scribbled", bold: true };
+  const revision = typefaceRevision.get();
+  const need = text => needFonts([{ text, ...style }]);
+  await need("字");
+  assert.equal(fontFamily("字", style), "system-ui");
+  assert.equal(typefaceRevision.get(), revision + 1);
+  await need("A");
+  const family = '"Board Scribbled", system-ui';
+  assert.equal(fontFamily("A", style), family);
+  assert.equal(fontFamily("A字", style), family);
+  assert.equal(fontFamily("字", style), "system-ui");
+  assert.equal(fontFamily("AB字", style), "system-ui");
+  await need("AB字");
+  assert.deepEqual(requests, ["字", "A", "B"].map(text => ({ font: 'normal 700 16px "Board Scribbled"', text })));
+  assert.equal(fontFamily("AB字", style), family);
+  assert.equal(typefaceRevision.get(), revision + 3);
 });
 
 test("X14-W2 list commands restore the mounted object's and cell's range after the value updates", async t => {

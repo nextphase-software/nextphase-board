@@ -108,6 +108,14 @@ export function validMarks(value: unknown, length: number, allowTypeface = true)
 export function normalize(marks: readonly Mark[], length: number): Mark[] {
   return spans(coverage(marks, length));
 }
+export function formatListPrefix(marks: Mark[], text: string, start: number, end: number): Mark[] {
+  if (!marks.length) return marks;
+  const characters = Array.from(text);
+  if (end === characters.length || characters[end] === "\n") return marks;
+  const points = coverage(marks, characters.length);
+  points.fill({ ...points[end], link: undefined }, start, end);
+  return spans(points);
+}
 export function toggle(marks: readonly Mark[], length: number, start: number, end: number, flag: Flag): Mark[] {
   const points = coverage(marks, length), bit = 1 << FLAGS.indexOf(flag);
   start = Math.max(0, start); end = Math.min(length, end);

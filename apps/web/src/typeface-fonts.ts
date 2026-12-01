@@ -10,7 +10,7 @@ const families: Record<Typeface, string> = {
 export const simpleFamily = "system-ui";
 type FontStyle = Pick<Mark, "typeface" | "bold" | "italic">;
 export type FontNeed = { text: string } & FontStyle;
-type Load = { characters: Map<string, Promise<void>>; ready: Set<string>; failed: boolean };
+type Load = { characters: Map<string, Promise<void>>; ready: Set<string>; fallback: Set<string>; failed: boolean };
 const loads = new Map<string, Load>();
 const listeners = new Set<() => void>();
 let revision = 0;
@@ -43,7 +43,7 @@ export function needFonts(needs: Iterable<FontNeed>): Promise<void> {
   for (const [key, characters] of wanted) {
     let entry = loads.get(key);
     if (!entry) {
-      entry = { characters: new Map(), ready: new Set(), failed: false };
+      entry = { characters: new Map(), ready: new Set(), fallback: new Set(), failed: false };
       loads.set(key, entry);
     }
     if (entry.failed) continue;
@@ -52,8 +52,8 @@ export function needFonts(needs: Iterable<FontNeed>): Promise<void> {
     if (missing.length) {
       const pending = Promise.resolve().then(() => set.load(key, missing.join(""))).then(
         faces => {
-          if (!faces.length) load.failed = true;
-          else for (const character of missing) load.ready.add(character);
+          const settled = faces.length ? load.ready : load.fallback;
+          for (const character of missing) settled.add(character);
         },
         () => { load.failed = true; },
       ).then(() => {
@@ -71,7 +71,10 @@ export function fontFamily(text: string, style: FontStyle = {}) {
   if (!fonts()) return simpleFamily;
   const key = fontKey(style);
   const load = key && loads.get(key);
-  return style.typeface && load && !load.failed && [...text].every(character => load.ready.has(character))
+  if (!style.typeface || !load || load.failed) return simpleFamily;
+  const characters = [...text];
+  return characters.some(character => load.ready.has(character)) &&
+    characters.every(character => load.ready.has(character) || load.fallback.has(character))
     ? families[style.typeface] + ", " + simpleFamily : simpleFamily;
 }
 

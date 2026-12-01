@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { listItem } from "../packages/board-rules/src/list-lines.ts";
+import { segments } from "../packages/board-rules/src/marks.ts";
 import { applySplices, itemMetrics, listKey, listPressed, listShortcut, numberInput, toggleList } from "../apps/web/src/text-lists.ts";
 import { layoutRuns, lineSources, linkSpans } from "../apps/web/src/text-runs.ts";
 
@@ -64,6 +65,24 @@ test("X14-W3 renumbers only affected runs and preserves marks on the words", () 
   assert.equal(continuation.text, "999. Task\n999. ");
   const cut = "1. One\n3. Three";
   assert.equal(apply(cut, numberInput(text, cut, range(7), "deleteByCut")).text, "1. One\n2. Three");
+});
+
+test("X14-W3 list keys give a replacement or split prefix the following text's formatting", () => {
+  const text = "• a🚀b", link = "https://example.com/";
+  const marks = [{ start: 0, end: 4, typeface: "technical" }, { start: 4, end: 5, typeface: "bookish", bold: true, link }];
+  const split = apply(text, listKey(text, range(4), key("Enter")), marks);
+  assert.equal(split.text, "• a🚀\n• b");
+  assert.deepEqual(segments(split.text, split.marks), [
+    { text: "• a🚀\n", typeface: "technical" },
+    { text: "• ", typeface: "bookish", bold: true },
+    { text: "b", typeface: "bookish", bold: true, link },
+  ]);
+  const indent = apply(split.text, listKey(split.text, range(8), key("Tab")), split.marks);
+  assert.deepEqual(segments(indent.text, indent.marks), [
+    { text: "• a🚀\n", typeface: "technical" },
+    { text: "  • ", typeface: "bookish", bold: true },
+    { text: "b", typeface: "bookish", bold: true, link },
+  ]);
 });
 
 test("X14-W4 hanging wrap, alignment, capped indents and marker link exclusion", () => {

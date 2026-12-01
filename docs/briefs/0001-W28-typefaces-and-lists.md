@@ -315,3 +315,51 @@ The Node and workerd server suites were unrun in this follow-up. Both
 public-boundary hooks passed. Git reported a nonfatal packed-ref
 maintenance warning. The branch ref was verified, and the commit
 containing this record is the final branch tip at handoff.
+
+### Amendment A2 follow-up
+
+| Item | Revision or result |
+| --- | --- |
+| Milestone branch | `codex/0001-W28-typefaces-and-lists` |
+| Previous record tip | `69a21cf7162d652406a82cea53b727930b0c637d` |
+| Amendment A2 contracts | `c7448664f1f9f2f878949363e91556ba050bc756` |
+| Validated source and test revision | `5c83297412de2c5fcafd5cba9a392cbd38c460ab` |
+| Toolchain | Node 26.13.0 and npm 11.20.0 |
+| Dependencies | No additions or changes |
+
+An empty font-load result settles the requested characters in fallback. Later
+characters can still load the face. A run with ready and fallback characters uses
+the family string after all its characters settle. A rejection still fails the key.
+
+In objects and cells, an inserted or replaced list prefix takes the formatting
+of the first character after it, omitting the link. Regression checks cover the
+Bookish tick, the Bold state, prefix and word runs, a toggle-off round trip,
+and prefix formatting after splitting or indenting a list item.
+
+| Command | Result |
+| --- | --- |
+| `npm test` | Exit 0. 1,614 passed, 0 failed, 0 skipped. |
+| `npm run typecheck` | Exit 0 across five workspaces. |
+| Focused `node --test` command above | Exit 0. 382 passed, 0 failed, 0 skipped across 17 files, including 21 X14 checks. |
+| `npm run build` | Exit 0. One application bundle and 56 font assets. |
+| `npm run build:fixtures` | Exit 0. Two JavaScript bundles and 56 font assets. |
+| `npm run build:server` | Exit 0. Two server bundles, Node and Worker, with notices verified. |
+| `npm run audit:licenses` | Exit 0. Lock, runtime inventory and distributed notices verified for three artifacts. |
+| `git diff --check` | Exit 0. No whitespace errors. |
+
+Chrome, Safari, both server suites and the Supabase CLI were unrun. This
+follow-up reused the installed dependencies. The public-boundary hooks passed.
+Git reported a nonfatal packed-ref maintenance warning. The branch ref was
+verified, and the commit containing this record is the final branch tip at handoff.
+
+#### Amendment A2 files
+
+- `docs/architecture/0001-document-v26.md`
+- `docs/architecture/0001-interaction-v56.md`
+- `docs/architecture/0001-web-modules-v54.md`
+- `apps/web/src/text-lists.ts`
+- `apps/web/src/typeface-fonts.ts`
+- `packages/board-rules/src/marks.ts`
+- `tests/text-lists.test.mjs`
+- `tests/typefaces.test.mjs`
+- `docs/briefs/0001-W28-typefaces-and-lists.md`

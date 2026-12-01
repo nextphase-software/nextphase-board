@@ -45,8 +45,8 @@ export type ShapePaint = Pick<ShapeKeys, "fill" | "border">;
 type Paintable = Partial<ShapeKeys>;
 type Box = { x: number; y: number; width: number; height: number };
 type Ink = { bold?: true; italic?: true; strike?: true };
-type Piece = { text: string; style: Ink; x: number; width: number };
-type Line = { width: number; pieces: Piece[] };
+type Piece = { text: string; style: Ink; x: number; width: number; marker?: string };
+type Line = { width: number; pieces: Piece[]; indent?: number };
 type Measure = (text: string, style: Ink) => number;
 export const defaultPaint = (): ShapePaint => ({ fill: { mode: "fill", color: "white" }, border: { style: "solid", color: "dark-gray" } });
 export const paintOf = (o: Paintable): ShapePaint => ({ fill: { ...o.fill! }, border: { ...o.border! } });
@@ -95,7 +95,8 @@ export function shapeTextLayout(o: Box & Paintable & Pick<Style, "textSize"> & {
   let drawn = complete ? lines.slice(0, visible) : [];
   if (!fits && drawn.length) {
     const last = drawn.at(-1)!;
-    const tokens = last.pieces.flatMap((p) => Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(p.text), (s) => ({ text: s.segment, style: p.style })));
+    const marker = last.pieces[0]?.marker ? last.pieces[0] : undefined;
+    const tokens = last.pieces.filter(p => !p.marker).flatMap((p) => Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(p.text), (s) => ({ text: s.segment, style: p.style })));
     const build = (): Line => {
       const pieces: Piece[] = [];
       const style = tokens.at(-1)?.style ?? {};
@@ -104,12 +105,15 @@ export function shapeTextLayout(o: Box & Paintable & Pick<Style, "textSize"> & {
         if (prev && JSON.stringify(prev.style) === JSON.stringify(token.style)) prev.text += token.text;
         else pieces.push({ ...token, x: 0, width: 0 });
       }
-      let width = 0;
+      let width = last.indent ?? 0;
       for (const p of pieces) { p.x = width; p.width = measure(p.text, p.style); width += p.width; }
-      return { width, pieces };
+      if (marker) pieces.unshift(marker);
+      return { width, pieces, ...(last.indent ? { indent: last.indent } : {}) };
     };
     let ellipsis = build();
     while (tokens.length && ellipsis.width > box.width) { tokens.pop(); ellipsis = build(); }
+    if (ellipsis.width > box.width && last.indent !== undefined)
+      ellipsis = { width: marker ? marker.x + marker.width : 0, pieces: marker ? [marker] : [], indent: last.indent };
     drawn = ellipsis.width <= box.width ? [...drawn.slice(0, -1), ellipsis] : [];
   }
   return { box, fits, lines: drawn, lineHeight };

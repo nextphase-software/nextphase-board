@@ -72,3 +72,10 @@ export function Icon({ name }: { name: keyof typeof paths | keyof typeof tableIc
       : kind ? polygon ? <path d={polygon} /> : <rect x={1} y={1} width={18} height={18} rx={18*.18} /> : <path d={paths[name as keyof typeof paths]} />}
   </svg>;
 }
+
+export function ListGlyph({ size }: { size: number }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" fill="none">
+    <path d="M9 6h11M9 12h11M9 18h11" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" />
+    {[6, 12, 18].map(y => <circle key={y} cx={4.5} cy={y} r={1.2} fill="currentColor" />)}
+  </svg>;
+}

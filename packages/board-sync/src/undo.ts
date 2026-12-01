@@ -75,7 +75,7 @@ export function capture(doc: Y.Doc): State {
       const cells = map.get("cells") as Y.Map<Y.Text>;
       for (const [key, text] of cells) {
         const [row, column] = key.split(":");
-        if (rows.has(row) && columns.has(column)) values.set("cell:" + key, { value: readCellText(text, true),
+        if (rows.has(row) && columns.has(column)) values.set("cell:" + key, { value: readCellText(text, 20),
           identity: identity(cells._map.get(key)) + "|" + textIdentity(text) });
       }
       const styles = map.get("cellStyleMap") as Y.Map<CellStyleValues>;

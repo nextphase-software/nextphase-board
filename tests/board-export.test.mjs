@@ -209,6 +209,7 @@ function harnessModules() {
     stdin: {
       contents: [
         'export { useExport } from "./state/use-export.ts";',
+        'export { fontFamily } from "./typeface-fonts.ts";',
         'export { usePageKeys } from "./state/use-page-keys.ts";',
         'export { useFind } from "./state/use-find.ts";',
         'export { usePresence } from "./state/use-presence.ts";',
@@ -829,4 +830,39 @@ test("X6-U19 capture handlers ignore Export dialog keys and keep their keys outs
     assert.equal(outside.prevented, 1, expected);
     assert.deepEqual(calls.slice(before), [expected]);
   }
+});
+
+test("X14-W5 picture export waits for captured font needs, then measures the captured board", async t => {
+  const modules = await harnessModules(), { add, empty } = await documentRules();
+  const board = add({ ...empty(), title: "Captured drawing" }, "sticky", 0, 0);
+  const object = board.objects[0];
+  object.text = "Book a room";
+  object.marks = [{ start: 0, end: 11, typeface: "scribbled" }];
+  const stale = new Map([[object.id, { height: 240 }]]);
+  const h = hook(t, modules, board, { objectLayouts: stale, selected: new Set([object.id]) });
+  const pending = Promise.withResolvers(), requests = [];
+  document.fonts = { load(font, text) { requests.push({ font, text }); return pending.promise; } };
+  stale.rebuild = captured => {
+    assert.equal(captured, board);
+    assert.match(modules.fontFamily(object.text, object.marks[0]), /Board Scribbled/);
+    return new Map([[object.id, { height: 320 }]]);
+  };
+  h.open();
+  h.change("type", "PNG");
+  const done = h.run();
+  await Promise.resolve();
+  assert.equal(h.draws.length, 0);
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].font, /Board Scribbled/);
+  h.props.board = { ...board, objects: [{ ...object, text: "peer edit", marks: [] }] };
+  h.props.objects = h.props.board.objects.map(o => drawn(o));
+  h.render();
+  pending.resolve([{}]);
+  await done;
+  assert.deepEqual(h.notices, []);
+  assert.equal(h.draws.length, 1);
+  const drawing = h.draws[0];
+  assert.equal(drawing.board, board);
+  assert.notEqual(drawing.objectLayouts, stale);
+  assert(drawing.objectLayouts.get(object.id).height > 240);
 });

@@ -15,7 +15,8 @@ import type { NodeDrop, ResizeStart } from "../gesture";
 import type { TableOrderHint } from "nextphase-board-sync/document-adapter.ts";
 import { boundTable, cellBox, TABLE_INSET, tableCorner, type CellSelection, type TableBorder, type MeasureCell, type TableLayout } from "../table";
 import { TABLE_LIMIT_WORDS, type TableEntry } from "../table";
-import { setTableCellStyle } from "../table-format";
+import { setTableCellStyle, validateTableEdit } from "../table-format";
+import { applySplices, listAlternatives, type ListEdit } from "../text-lists";
 
 type Input = {
   tableEntry: TableEntry;
@@ -59,25 +60,45 @@ export function useGeometryEdits({
     const box = measureNode(value, o.parent === null);
     return { ...box, x: outerSide(model.current.objects, o.id) === "left" ? o.x + o.width - box.width : o.x };
   }
-  function commitText(id: string, value: string, edit?: { start: number; end: number }) {
-    commit({
-      ...model.current,
-      objects: model.current.objects.map((o) =>
-        o.id === id && hasText(o) && o.text !== value
-          ? { ...o, ...(hasRectangle(o) ? { height: objectType(o.type).growsWithText ? savedHeight(o, lineCount(o, value), textUnits(o.textSize)) : o.height } : {}), ...nodeBox(o, value), text: value, marks: remap(o.marks, o.text, value, edit) }
-          : o
-      ),
-    });
+  function commitText(id: string, value: string, edit?: { start: number; end: number }, list?: ListEdit, scripted = false) {
+    const board = model.current, o = board.objects.find(o => o.id === id);
+    if (!o || !hasText(o)) return false;
+    const target = o;
+    const marks = remap(target.marks, target.text, value, edit);
+    function candidate(content: { text: string; marks: typeof marks }) {
+      const next = { ...target, ...nodeBox(target, content.text), ...content };
+      if (hasRectangle(next) && objectType(next.type).growsWithText)
+        next.height = savedHeight(next, lineCount(next), textUnits(next.textSize));
+      return { ...board, objects: board.objects.map(existing => existing === o ? next : existing) };
+    }
+    if (list?.splices.length) for (const change of listAlternatives(list)) {
+      const content = applySplices(value, marks, change.splices);
+      if (validText(content.text, objectType(o.type).textLimit)) {
+        const next = candidate(content);
+        try {
+          validateTableEdit(next, true);
+          if (commit(next)) {
+            setDrafts(d => ({ ...d, [id]: content.text }));
+            return change.range;
+          }
+        } catch { /* A numbering change beyond a board limit leaves the native edit. */ }
+      }
+    }
+    if (!scripted && o.text !== value) commit(candidate({ text: value, marks }));
+    return false;
   }
-  function changeText(input: string, edit?: { start: number; end: number }) {
+  function changeText(input: string, edit?: { start: number; end: number }, list?: ListEdit, scripted = false) {
     if (!item || !hasText(item) || readOnly) return;
+    if (scripted && !list?.splices.length) return false;
     // A node has no line breaks: pasted ones become spaces.
     const value = isMindNode(item) ? input.replace(/\r\n|[\n\r\u2028\u2029]/g, " ") : input;
     beginTextSession(item);
-    setDrafts((d) => ({ ...d, [item.id]: value }));
-    setStatus("Unsaved");
+    if (!scripted) {
+      setDrafts((d) => ({ ...d, [item.id]: value }));
+      setStatus("Unsaved");
+    }
     if (validText(value, objectType(item.type).textLimit) && !composing) {
-      commitText(item.id, value, edit);
+      return commitText(item.id, value, edit, list, scripted);
     }
   }
   function create(tool: string, x: number, y: number, native = false, released = false, dimensions?: { columns: number; rows: number }) {
@@ -127,17 +148,34 @@ export function useGeometryEdits({
     tableEntry.range.current = undefined;
     setPanel(""); tableEntry.setDraft({ cell, ...cellContent(live, at), style: {} }); setInline(true);
   }
-  function changeCell(value: string) {
+  function changeCell(value: string, list?: ListEdit, scripted = false) {
     const draft = tableEntry.current.current;
-    if (!draft || readOnly || value === draft.text) return;
+    if (!draft || readOnly || value === draft.text && !list?.splices.length) return false;
     const edit = tableEntry.editRange.current;
     tableEntry.editRange.current = undefined;
-    tableEntry.setDraft({ ...draft, text: value, marks: remapCellMarks(draft.marks, draft.text, value, edit) });
+    const marks = remapCellMarks(draft.marks, draft.text, value, edit);
+    if (list?.splices.length) for (const change of listAlternatives(list)) {
+      const content = applySplices(value, marks, change.splices, true);
+      const board = model.current, table = board.objects.find(o => o.id === draft.cell.id);
+      if (validCellText(content.text) && table && isTable(table)) {
+        let next = setCell(table, draft.cell, content.text, content.marks);
+        next = setTableCellStyle(next, draft.cell, { ...cellStyle(table, draft.cell), ...draft.style });
+        if (content.text !== cellContent(table, draft.cell).text) next = growTableRows(next);
+        try {
+          validateTableEdit({ ...board, objects: board.objects.map(o => o === table ? next : o) }, true);
+          tableEntry.setDraft({ ...draft, ...content });
+          return change.range;
+        } catch { /* The unchanged draft or the native input remains available. */ }
+      }
+    }
+    if (scripted) return false;
+    tableEntry.setDraft({ ...draft, text: value, marks });
     if (validCellText(draft.text) && !validCellText(value)) setMessage(TABLE_LIMIT_WORDS);
+    return false;
   }
-  function finishCellComposition(value: string, _inserted: string) {
+  function finishCellComposition(value: string, _inserted: string, list?: ListEdit) {
     tableEntry.composition.current = null;
-    changeCell(value);
+    return changeCell(value, list);
   }
   function commitCell() {
     const draft = tableEntry.current.current;

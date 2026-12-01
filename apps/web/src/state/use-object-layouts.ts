@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useMemo, type RefObject } from "react";
+import { useMemo, useSyncExternalStore, type RefObject } from "react";
 import Konva from "konva";
 import type { BoardV14 as Board, ItemV14 as Item, TableItem } from "nextphase-board-rules/document.ts";
 import { allowedHeight, displayHeight, neededHeight, TEXT_INSET, TEXT_LAYOUT, type ResolvedItem } from "../geometry";
@@ -17,6 +17,9 @@ import { connectorLayout, labelEditorBox, type ConnectorLayout } from "../connec
 
 import { growTable, TABLE_LEVEL, layoutTable, type MeasureCell, type TableLayout, type TableSelection } from "../table";
 import type { TableDraft } from "../table";
+import { boardFontNeeds, fieldTypeface, fontFamily, needFonts, typefaceRevision } from "../typeface-fonts";
+
+import { hasList } from "../text-lists";
 
 const CORNERS: Corner[] = ["nw", "ne", "sw", "se"];
 
@@ -42,10 +45,11 @@ type Input = {
 const measurements = new Map<string, Konva.Text>();
 function measure(text: string, style: RunStyle, fontSize: number): number {
   const fontStyle = style.italic ? style.bold ? "italic bold" : "italic" : style.bold ? "bold" : "normal";
-  const key = fontStyle + ":" + fontSize;
+  const family = style.family ?? fontFamily(text, style);
+  const key = family + ":" + fontStyle + ":" + fontSize;
   let measurement = measurements.get(key);
   if (!measurement) {
-    measurement = new Konva.Text({ ...TEXT_LAYOUT, fontStyle, fontSize });
+    measurement = new Konva.Text({ ...TEXT_LAYOUT, fontFamily: family, fontStyle, fontSize });
     measurements.set(key, measurement);
   }
   return measurement.measureSize(text).width;
@@ -53,11 +57,14 @@ function measure(text: string, style: RunStyle, fontSize: number): number {
 // Konva text measurement in the node look: a root is bold.
 const measureText = (text: string, bold: boolean, size: number) => measure(text, bold ? { bold: true } : {}, size);
 function measureNode(text: string, root: boolean) { return nodeBox(text, root, measureText); }
-function runLines(object: Item, text = object.text ?? "") {
+function runLines(object: Item, text = object.text ?? "", lists = true) {
   if (!hasRectangle(object) || !hasText(object)) return null;
   const marks = text === object.text ? object.marks : remap(object.marks, object.text, text);
-  return marks.some(mark => mark.bold || mark.italic || mark.strike) || usesShapePaint(object) ? layoutRuns(text, marks, textBox(object).width,
-    (value, style) => measure(value, style, textUnits(object.textSize))) : null;
+  const rich = objectType(object.type).richText, size = textUnits(object.textSize);
+  return marks.some(mark => mark.bold || mark.italic || mark.strike || lists && mark.typeface) ||
+    usesShapePaint(object) || lists && rich && hasList(text)
+    ? layoutRuns(text, lists ? marks : marks.map(({ typeface: _face, ...mark }) => mark), textBox(object).width,
+      (value, style) => measure(value, style, size), false, { size, align: object.align, lists: lists && rich }) : null;
 }
 function lineCount(object: Item, text = object.text ?? ""): number {
   if (!hasText(object)) return 0;
@@ -85,11 +92,8 @@ const measureCell: MeasureCell = Object.assign((text: string, width: number, fon
 
 const lineTexts = (lines: RunLine[]) => lines.map(line => line.pieces.map(piece => piece.text).join(""));
 
-export function useObjectLayouts({
-  tableDraft, tableSelection, board, objects = board.objects, selected, selectedId, item, text, inline, textEditing, invalidObjectText, tool, readOnly, composing, busy, drag,
-}: Input) {
-  const objectLayouts = useMemo(() => {
-    const layouts = new Map(board.objects.filter(hasRectangle).map((o): [string, { height: number; runs: RunLine[] | null; links: LinkSpan[]; limited: boolean; fadeStart: number; fadeEnd: number; fits?: boolean; fitHeight?: number; connector?: ConnectorLayout; table?: TableLayout }] => {
+function boardLayouts(board: Board, tableDraft?: TableDraft | null, inline = false, selectedId = "", text = "") {
+  const layouts = new Map(board.objects.filter(hasRectangle).map((o): [string, { height: number; runs: RunLine[] | null; links: LinkSpan[]; limited: boolean; fadeStart: number; fadeEnd: number; fits?: boolean; fitHeight?: number; connector?: ConnectorLayout; table?: TableLayout }] => {
     if (isTable(o)) {
       const table = layoutTable(o, measureCell, tableDraft?.cell.id === o.id ? tableDraft : undefined);
       return [o.id, { height: table.box.height, table, runs: null, links: [], limited: false, fadeStart: 0, fadeEnd: 0 }];
@@ -103,7 +107,7 @@ export function useObjectLayouts({
     const measureRun = (value: string, style: RunStyle) => measure(value, style, fontSize);
     const linked = o.marks.some(mark => mark.link);
     if (usesShapePaint(o)) {
-      const layout = (width: number) => layoutRuns(o.text, o.marks, width, measureRun);
+      const layout = (width: number) => layoutRuns(o.text, o.marks, width, measureRun, false, { size: fontSize, align: o.align, lists: true });
       const measured = shapeTextLayout(o, layout, measureRun);
       let links: LinkSpan[] = [];
       if (linked) {
@@ -141,14 +145,33 @@ export function useObjectLayouts({
       fadeStart: Math.max(0, visibleLines - 1) * lineHeight,
       fadeEnd: Math.max(1, Math.min(innerHeight, Math.max(1, visibleLines) * lineHeight)),
     }];
-    }));
-    const rectangles = new Map(board.objects.filter(hasRectangle).map((o) => [o.id, { ...o, displayHeight: layouts.get(o.id)!.height }]));
-    for (const o of board.objects.filter(hasEnds)) {
-      const connector = connectorLayout(o, rectangles, (value) => measure(value, {}, 18));
-      layouts.set(o.id, { height: connector.bounds.height, connector, runs: null, links: [], limited: false, fadeStart: 0, fadeEnd: 0 });
-    }
-    return layouts;
-  }, [board.objects, inline, selectedId, text, tableDraft]);
+  }));
+  const rectangles = new Map(board.objects.filter(hasRectangle).map((o) => [o.id, { ...o, displayHeight: layouts.get(o.id)!.height }]));
+  for (const o of board.objects.filter(hasEnds)) {
+    const connector = connectorLayout(o, rectangles, (value) => measure(value, {}, 18));
+    layouts.set(o.id, { height: connector.bounds.height, connector, runs: null, links: [], limited: false, fadeStart: 0, fadeEnd: 0 });
+  }
+  return layouts;
+}
+
+export function useObjectLayouts({
+  tableDraft, tableSelection, board, objects = board.objects, selected, selectedId, item, text, inline, textEditing, invalidObjectText, tool, readOnly, composing, busy, drag,
+}: Input) {
+  const revision = useSyncExternalStore(typefaceRevision.subscribe, typefaceRevision.get, typefaceRevision.get);
+  const needs = useMemo(() => boardFontNeeds(board.objects), [board.objects]);
+  void needFonts(needs);
+  if (tableDraft) {
+    const typeface = fieldTypeface(tableDraft.text, tableDraft.marks);
+    if (typeface) void needFonts([{ text: tableDraft.text, typeface }]);
+  } else if (item && hasText(item) && (inline || textEditing)) {
+    const marks = text === item.text ? item.marks : remap(item.marks, item.text, text);
+    const typeface = fieldTypeface(text, marks);
+    if (typeface) void needFonts([{ text, typeface }]);
+  }
+  const objectLayouts = useMemo(() => Object.assign(boardLayouts(board, tableDraft, inline, selectedId, text), {
+    rebuild: boardLayouts,
+  }),
+    [board.objects, inline, selectedId, text, tableDraft, revision]);
   // Hidden mind nodes are not drawn, hit, selected or listed.
   const hidden = hiddenIds(board.objects);
   const allDisplayedObjects: ResolvedItem[] = board.objects.filter((o) => !hidden.has(o.id)).map((o) => {
@@ -157,7 +180,7 @@ export function useObjectLayouts({
     if(voteTextAnchor(o)&&hasText(o)&&hasRectangle(o)&&(inline&&o.id===selectedId?text:o.text).length) {
       const box=textBox(o),fontSize=textUnits(o.textSize),lineHeight=fontSize*TEXT_LAYOUT.lineHeight;
       const displayedText=inline&&o.id===selectedId?text:o.text;
-      let width=runLines(o,displayedText)?.[0]?.width;
+      let width=runLines(o,displayedText,false)?.[0]?.width;
       if(width===undefined){const measurement=new Konva.Text({...TEXT_LAYOUT,fontSize,width:box.width,text:displayedText,align:o.align});width=measurement.textArr[0]?.width; measurement.destroy();}
       if(width!==undefined)firstLine={right:box.x+lineOffset(o.align,box.width,width)+width,centerY:box.y+lineHeight/2};
     }

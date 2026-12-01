@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isMedia, isTable } from "nextphase-board-rules/objects/registry.ts";
+import { hasText, isMedia, isTable } from "nextphase-board-rules/objects/registry.ts";
 import { cleanPictures, markPictures, validatePictures } from "./pictures.ts";
 import * as Y from 'yjs';
 import { readBoard } from 'nextphase-board-sync/codec.ts';
@@ -35,7 +35,7 @@ export function documentBytes(rows: Row[], board: string): { board: Board; data:
   if (data.length > STORED_DOCUMENT_LIMIT) throw Error('document_too_large');
   let at = 0; for (const row of rows) { data.set(row.bytes as Uint8Array, at); at += (row.bytes as Uint8Array).length; }
   const text = new TextDecoder().decode(data), value = validate(JSON.parse(text));
-  if (![10, 11, 12, 13, 14, 15, 16, 17, 18, 19].includes(value.schemaVersion) || value.boardId !== board || canonical(value) !== text) throw Error('bad_document');
+  if (![10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].includes(value.schemaVersion) || value.boardId !== board || canonical(value) !== text) throw Error('bad_document');
   return { board: value, data };
 }
 export class History {
@@ -79,7 +79,13 @@ export class History {
     let same = false;
     // Compare older representations before preparing a new capture: a stored
     // board at the legacy cap can load, yet its upgraded form cannot be saved.
-    if (!current.objects.some(o => isTable(o) && (o.cellStyles.length || o.cells.some(c => c.marks.length)))) {
+    const faced = current.objects.some(o => isTable(o) ? o.cells.some(c => c.marks.some(m => m.typeface))
+      : hasText(o) && o.marks.some(m => m.typeface));
+    if (!faced) {
+      try { same = matches(await this.prepare({ ...current, schemaVersion: 19 })); }
+      catch { /* An uncapped adopted document may have no capped projection. */ }
+    }
+    if (!same && !faced && !current.objects.some(o => isTable(o) && (o.cellStyles.length || o.cells.some(c => c.marks.length)))) {
       const plain = current.objects.map(o => {
         if (!isTable(o)) return o;
         const { cellStyles: _styles, ...table } = o;

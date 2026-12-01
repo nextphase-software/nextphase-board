@@ -1,16 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Dispatch, RefObject, SetStateAction, SyntheticEvent } from "react";
+import { flushSync } from "react-dom";
 import { count, type ItemV12 as Item, validText } from "nextphase-board-rules/document.ts";
 import { objectType, hasText, isTable, isMindNode } from "nextphase-board-rules/objects/registry.ts";
-import { codePointOffset, type Flag, type TextSelection } from "nextphase-board-rules/marks.ts";
+import { codePointOffset, type TextSelection } from "nextphase-board-rules/marks.ts";
 
 import { editorName, tableKey } from "../table";
 import type { TableEntry } from "../table";
 import type { CellAddress } from "nextphase-board-rules/objects/registry.ts";
 import type { TableItem } from "nextphase-board-rules/document.ts";
-import { editRange, toUnits, type EditorLinks } from "../text-links";
+import { editRange, isMac, toUnits, type EditorLinks } from "../text-links";
+import { listKey, listShortcut, numberInput, type ListEdit, type Range, type TextAction } from "../text-lists";
+import { dismissObjectTypeface } from "./typeface-control";
+import { fieldTypeface, fontFamily } from "../typeface-fonts";
 
 type Edit = { start: number; end: number };
+const selection = (field: HTMLTextAreaElement) => ({ start: codePointOffset(field.value, field.selectionStart),
+  end: codePointOffset(field.value, field.selectionEnd) });
+type ListResult = Range | false | void;
+function applyList(field: HTMLTextAreaElement, apply: () => ListResult) {
+  const result = flushSync(apply);
+  if (result && field.isConnected)
+    field.setSelectionRange(toUnits(field.value, result.start), toUnits(field.value, result.end));
+}
 
 function selectionHighlight(overlay: HTMLDivElement, field: HTMLTextAreaElement, range: Edit) {
   const doc = overlay.ownerDocument;
@@ -76,8 +88,8 @@ type Props = {
   cellInvalidNotice: string;
   setMessage: (message: string) => void;
   editCell: (table: TableItem, cell: CellAddress) => void;
-  changeCell: (value: string) => void;
-  finishCellComposition: (value: string, inserted: string) => void;
+  changeCell: (value: string, list?: ListEdit, scripted?: boolean) => ListResult;
+  finishCellComposition: (value: string, inserted: string, list?: ListEdit) => ListResult;
   editor: RefObject<HTMLTextAreaElement | null>;
   inline: boolean;
   text: string;
@@ -87,14 +99,14 @@ type Props = {
   selectedId: string;
   composing: boolean;
   beginTextSession: (item: Item | undefined) => void;
-  changeText: (value: string, edit?: Edit) => void;
+  changeText: (value: string, edit?: Edit, list?: ListEdit, scripted?: boolean) => ListResult;
   setComposing: Dispatch<SetStateAction<boolean>>;
   setDrafts: Dispatch<SetStateAction<Record<string, string>>>;
-  commitText: (id: string, value: string, edit?: Edit) => void;
+  commitText: (id: string, value: string, edit?: Edit, list?: ListEdit) => ListResult;
   finishTextSession: () => void;
   setInline: Dispatch<SetStateAction<boolean>>;
   setTextSelection: Dispatch<SetStateAction<TextSelection | null>>;
-  toggleFormat: (flag: Flag) => void;
+  toggleFormat: (action: TextAction) => void;
   links?: EditorLinks;
   textSelection?: TextSelection | null;
 };
@@ -110,8 +122,6 @@ export function ContentField({
     const range = tableEntry.range.current;
     const highlight = links?.highlight ?? (range && range.start < range.end ? range : undefined);
     const close = () => { finishTextSession(); setInline(false); };
-    const selection = (field: HTMLTextAreaElement) => ({ start: codePointOffset(field.value, field.selectionStart),
-      end: codePointOffset(field.value, field.selectionEnd) });
     return <>
     <textarea key={draft.cell.row + ":" + draft.cell.column} ref={field => { editor.current = field; tableEntry.editor.current = field; }}
       className={"table-textarea" + (draft.marks.length ? " table-styled-text" : "") + (links?.open ? " link-open" : "")}
@@ -120,7 +130,10 @@ export function ContentField({
         const before = tableEntry.current.current?.text ?? draft.text, range = tableEntry.editRange.current;
         const inputType = (e.nativeEvent as InputEvent | undefined)?.inputType;
         if (range && inputType) tableEntry.editRange.current = editRange(range, inputType, before, e.currentTarget.value);
-        changeCell(e.currentTarget.value);
+        const field = e.currentTarget;
+        const list = composing || tableEntry.composition.current ? null : numberInput(before, field.value, selection(field), inputType);
+        if (list?.splices.length) applyList(field, () => changeCell(field.value, list));
+        else changeCell(field.value);
       }}
       onFocus={e => tableEntry.setRange(selection(e.currentTarget))}
       onSelect={e => tableEntry.setRange(selection(e.currentTarget))}
@@ -136,6 +149,21 @@ export function ContentField({
         if (composing || e.nativeEvent.isComposing) {
           if (e.key === "Tab" || e.key === "Enter" || e.key === "Escape") e.preventDefault();
           return;
+        }
+        if (!readOnly && !busy && !cellInvalidNotice) {
+          const shortcut = listShortcut(e, isMac(navigator.platform));
+          if (shortcut) {
+            e.preventDefault();
+            tableEntry.setRange(selection(e.currentTarget));
+            toggleFormat(shortcut);
+            return;
+          }
+          const field = e.currentTarget, list = listKey(field.value, selection(field), e, true);
+          if (list) {
+            e.preventDefault();
+            if (list.splices.length) applyList(field, () => changeCell(field.value, list, true));
+            return;
+          }
         }
         if ((e.metaKey || e.ctrlKey) && !e.altKey) {
           const key = e.key.toLowerCase();
@@ -157,7 +185,10 @@ export function ContentField({
       }}
       onCompositionEnd={e => {
         setComposing(false);
-        finishCellComposition(e.currentTarget.value, e.data);
+        const field = e.currentTarget, value = field.value;
+        const list = numberInput(tableEntry.composition.current?.base ?? draft.text, value, selection(field), "insertComposition");
+        if (list.splices.length) applyList(field, () => finishCellComposition(value, e.data, list));
+        else finishCellComposition(value, e.data);
       }}
       onBlur={e => {
         if (links?.keepsEditing(e.relatedTarget) || e.relatedTarget instanceof Element &&
@@ -175,6 +206,8 @@ export function ContentField({
   const label = type && !type.richText && !node ? "Name" : "Content";
   const limit = type?.textLimit ?? 1000;
   const highlight = inline && links?.open ? links.highlight : undefined;
+  const panelFamily = !inline && item && hasText(item) && type?.richText
+    ? fontFamily(text, { typeface: fieldTypeface(text, item.marks) }) : undefined;
   function track(e: SyntheticEvent<HTMLTextAreaElement>) {
     const field = e.currentTarget;
     setTextSelection(item ? { id: item.id,
@@ -188,6 +221,7 @@ export function ContentField({
       <textarea
         id="content"
         className={links?.open ? "link-open" : undefined}
+        style={panelFamily && panelFamily !== "system-ui" ? { fontFamily: panelFamily } : undefined}
         ref={editor}
         aria-label={inline ? label === "Name" ? "Edit selected name on canvas" : "Edit selected object on canvas" : label}
         value={text}
@@ -198,6 +232,20 @@ export function ContentField({
         onSelect={track}
         onKeyDown={(e) => {
           if (inline && type?.richText && links?.key(e.nativeEvent)) { e.preventDefault(); return; }
+          if (type?.richText && !composing && !e.nativeEvent.isComposing) {
+            const field = e.currentTarget;
+            if (e.key === "Escape" && dismissObjectTypeface(field)) { e.preventDefault(); e.stopPropagation(); return; }
+            if (!readOnly && !busy) {
+              const shortcut = listShortcut(e, isMac(navigator.platform));
+              if (shortcut) { e.preventDefault(); toggleFormat(shortcut); return; }
+              const list = listKey(field.value, selection(field), e);
+              if (list) {
+                e.preventDefault();
+                if (list.splices.length) applyList(field, () => changeText(field.value, undefined, list, true));
+                return;
+              }
+            }
+          }
           if (type?.ends && inline && e.key === "Escape" && !composing && !e.nativeEvent.isComposing) {
             e.preventDefault(); e.stopPropagation(); finishTextSession(); setTextSelection(null); setInline(false); return;
           }
@@ -219,8 +267,13 @@ export function ContentField({
         onPaste={inline && type?.richText && links ? e => { if (links.paste(e.nativeEvent)) e.preventDefault(); } : undefined}
         onChange={(e) => {
           const value = e.target.value;
+          const inputType = (e.nativeEvent as InputEvent | undefined)?.inputType;
           const edit = textSelection && textSelection.id === item?.id && text === item.text
-            ? editRange(textSelection, (e.nativeEvent as InputEvent | undefined)?.inputType, text, value) : undefined;
+            ? editRange(textSelection, inputType, text, value) : undefined;
+          if (type?.richText && !composing && !(e.nativeEvent as InputEvent | undefined)?.isComposing) {
+            const field = e.currentTarget, list = numberInput(text, value, selection(field), inputType);
+            if (list.splices.length) { applyList(field, () => changeText(value, edit, list)); return; }
+          }
           if (edit) changeText(value, edit); else changeText(value);
         }}
         onCompositionStart={() => {
@@ -233,11 +286,16 @@ export function ContentField({
           const edit = links?.compositionEdit();
           setDrafts((d) => ({ ...d, [selectedId]: value }));
           if (item && validText(value, limit) && !readOnly) {
+            if (type?.richText) {
+              const field = e.currentTarget, list = numberInput(item.text!, value, selection(field), "insertComposition");
+              if (list.splices.length) { applyList(field, () => commitText(selectedId, value, edit, list)); return; }
+            }
             if (edit) commitText(selectedId, value, edit); else commitText(selectedId, value);
           }
         }}
         onBlur={(e) => {
-          if (links?.keepsEditing(e?.relatedTarget ?? null)) return;
+          if (links?.keepsEditing(e?.relatedTarget ?? null) || e?.relatedTarget instanceof Element &&
+              e.relatedTarget.closest(".typeface-menu")) return;
           setTextSelection(null);
           if (!composing) {
             finishTextSession();

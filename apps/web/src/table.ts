@@ -7,6 +7,7 @@ import type { Rectangle, Corner } from "./resize.ts";
 import type { Point } from "./selection.ts";
 import { axisSelected, chosenIds, isRun, keepSelection, moveFocus, selectedText, selectionAnchor, selectionCells } from "./table-selection.ts";
 import { effectiveCellStyle, layoutCellText, type MeasureCellRun } from "./table-format.ts";
+import { hasList } from "./text-lists.ts";
 
 export const TABLE_LEVEL = "table";
 export type TableSelection = ({ kind: "table"; id: string } |
@@ -42,8 +43,10 @@ export function layoutTable(t: TableItem, measure: MeasureCell, draft?: TableDra
     const key = cellKey(cell), value = contents.get(key) ?? { text: "", marks: [] };
     const style = effectiveCellStyle(t, cell, draft && key === cellKey(draft.cell) ? draft.style : undefined);
     const font = textUnits(style.size), inner = width - 2 * TABLE_INSET;
-    if (measure.run && (value.marks.length || style.size !== t.textSize || style.align !== "left")) {
-      const runs = layoutCellText(value, style, inner, measure.run);
+    const list = hasList(value.text);
+    const editing = !!draft && key === cellKey(draft.cell) && (list || value.marks.some(mark => mark.typeface));
+    if (measure.run && (value.marks.length || list || style.size !== t.textSize || style.align !== "left")) {
+      const runs = layoutCellText(value, style, inner, measure.run, editing);
       styled.set(key, runs);
       return cellLineHeight(font) * Math.max(1, runs.lines.length);
     }

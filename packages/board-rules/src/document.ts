@@ -56,7 +56,8 @@ export type LinkItem = Omit<ImageItem, "type" | "page" | keyof ImageKeys> & Link
 export type StoredItemV16 = StoredItemV15 | LinkItem;
 export type ItemV18 = ItemV13 | TableItemV18 | VideoItem | LinkItem;
 export type ItemV19 = ItemV13 | TableItem | VideoItem | LinkItem;
-export type ItemV16 = ItemV19;
+export type ItemV20 = ItemV19;
+export type ItemV16 = ItemV20;
 export type ItemV15 = ItemV16;
 export type ItemV14 = ItemV16;
 export type ItemV12 = ItemV16;
@@ -82,11 +83,12 @@ export type BoardV12 = BoardV17;
 export type BoardV13 = BoardFields & { schemaVersion: 13; pages: Page[]; objects: ItemV13[] };
 export type BoardV18 = BoardFields & { schemaVersion: 18; pages: Page[]; objects: ItemV18[] };
 export type BoardV19 = BoardFields & { schemaVersion: 19; pages: Page[]; objects: ItemV19[] };
-export type BoardV17 = BoardV19;
+export type BoardV20 = BoardFields & { schemaVersion: 20; pages: Page[]; objects: ItemV20[] };
+export type BoardV17 = BoardV20;
 export type BoardV16 = BoardV17;
 export type BoardV15 = BoardV17;
 export type BoardV14 = BoardV17;
-export type Board = BoardFields & { pages?: Page[]; schemaVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19; objects: Item[] };
+export type Board = BoardFields & { pages?: Page[]; schemaVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20; objects: Item[] };
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const tableCellCount = (items: readonly Item[]) => items.filter(isTable).reduce((sum, t) => sum + t.rows.length * t.columns.length, 0);
@@ -109,7 +111,7 @@ export function validate(value: unknown): Board {
       ...(b.schemaVersion >= 13 ? ["pages"] : []),
       "objects",
       "retiredGenerations",
-    ]) || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19].includes(b.schemaVersion) || typeof b.boardId !== "string" || !uuid.test(b.boardId) ||
+    ]) || ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].includes(b.schemaVersion) || typeof b.boardId !== "string" || !uuid.test(b.boardId) ||
     typeof b.title !== "string" || !validText(b.title, 120, true) ||
     !Array.isArray(b.objects) || b.objects.length > 250 ||
     !Array.isArray(b.retiredGenerations) || b.retiredGenerations.length > 10000
@@ -132,7 +134,7 @@ export function validate(value: unknown): Board {
       o.height < rectangleType(o.type as RectangleType).sizeRange.min || o.height > rectangleType(o.type as RectangleType).sizeRange.max || o.x + o.width > 1e6 || o.y + o.height > 1e6)
     ) throw Error("Invalid object");
     if (!(hasEnds(o) ? typeWithEnds().validExtras(o, b.schemaVersion) : usesShapePaint(o) ? validShape(o, b.schemaVersion) : objectType(o.type).validExtras(o))) throw Error("Invalid object paint");
-    if (b.schemaVersion === 19 && isTable(o) && (o as TableItem).cells.some(cell => !validCellMarks(cell.marks, count(cell.text)))) throw Error("Invalid marks");
+    if (b.schemaVersion >= 19 && isTable(o) && (o as TableItem).cells.some(cell => !validCellMarks(cell.marks, count(cell.text), b.schemaVersion >= 20))) throw Error("Invalid marks");
     if (b.schemaVersion >= 2 && hasText(o)) {
       const styled = o as ItemV2;
       if (!COLORS.some((c) => c.name === styled.color) ||
@@ -141,7 +143,7 @@ export function validate(value: unknown): Board {
     }
     if (b.schemaVersion >= 4 && hasText(o)) {
       const { marks } = o as ItemV4;
-      if (!validMarks(marks, count(o.text))) throw Error("Invalid marks");
+      if (!validMarks(marks, count(o.text), b.schemaVersion >= 20 && objectType(o.type).richText)) throw Error("Invalid marks");
       for (const mark of marks) if (Object.hasOwn(mark, "link")) {
         if (b.schemaVersion < 17 || !objectType(o.type).richText) throw Error("Invalid marks");
         const result = linkAddress(mark.link!);
@@ -232,7 +234,7 @@ export function validPageName(name: unknown): name is string {
 // Page metadata is excluded from the inherited payload budget (document v18).
 export function payloadBytes(text: string): number {
   const value = JSON.parse(text);
-  if (value.schemaVersion === 13 || value.schemaVersion === 14 || value.schemaVersion === 15 || value.schemaVersion === 16 || value.schemaVersion === 17 || value.schemaVersion === 18 || value.schemaVersion === 19) {
+  if (value.schemaVersion === 13 || value.schemaVersion === 14 || value.schemaVersion === 15 || value.schemaVersion === 16 || value.schemaVersion === 17 || value.schemaVersion === 18 || value.schemaVersion === 19 || value.schemaVersion === 20) {
     delete value.pages;
     for (const object of value.objects) delete object.page;
     return new TextEncoder().encode(JSON.stringify(value)).length;
@@ -266,6 +268,7 @@ export function markOf(m: Mark): Mark {
     ...(m.bold ? { bold: true } : {}),
     ...(m.italic ? { italic: true } : {}),
     ...(m.strike ? { strike: true } : {}),
+    ...(Object.hasOwn(m, "typeface") ? { typeface: m.typeface } : {}),
     ...(Object.hasOwn(m, "link") ? { link: m.link } : {}),
   };
 }
@@ -301,7 +304,7 @@ function upgradeTo18(b: Board): BoardV18 {
   return { ...older, schemaVersion: 18, pages: [{ id: b.boardId, name: "Page 1" }],
     objects: older.objects.map((o) => ({ ...o, page: b.boardId })) };
 }
-export function upgrade(b: Board): BoardV19 {
+function upgradeTo19(b: Board): BoardV19 {
   if (b.schemaVersion === 19) return b as BoardV19;
   const legacy = upgradeTo18(b);
   return { ...legacy, schemaVersion: 19, objects: legacy.objects.map((o): ItemV19 => {
@@ -312,9 +315,13 @@ export function upgrade(b: Board): BoardV19 {
       merges, cellStyles: [], textSize, group, section, x, y, width, height, order };
   }) };
 }
-export function empty(): BoardV19 {
+export function upgrade(b: Board): BoardV20 {
+  if (b.schemaVersion === 20) return b as BoardV20;
+  return { ...upgradeTo19(b), schemaVersion: 20 };
+}
+export function empty(): BoardV20 {
   const boardId = crypto.randomUUID();
-  return { schemaVersion: 19, boardId, title: "", pages: [{ id: boardId, name: "Page 1" }], objects: [], retiredGenerations: [] };
+  return { schemaVersion: 20, boardId, title: "", pages: [{ id: boardId, name: "Page 1" }], objects: [], retiredGenerations: [] };
 }
 // Every identifier namespace shares one freshness rule, including IDs allocated
 // earlier in a multi-object command.
@@ -327,7 +334,7 @@ export function freshIdentifier(board: Board, extra: readonly string[] = []): st
   do id = crypto.randomUUID(); while (used.has(id));
   return id;
 }
-export function add(input: Board, type: PlacementType, x: number, y: number, page = input.boardId, dimensions?: { columns: number; rows: number }): BoardV19 {
+export function add(input: Board, type: PlacementType, x: number, y: number, page = input.boardId, dimensions?: { columns: number; rows: number }): BoardV20 {
   const b = upgrade(input);
   if (b.objects.length >= 250) throw Error("250 object limit reached");
   const record = objectType(type);

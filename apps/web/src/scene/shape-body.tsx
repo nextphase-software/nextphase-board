@@ -3,6 +3,7 @@ import { Ellipse, Group, Rect, Text, Line } from "react-konva";
 import type { ItemV6 as Item } from "nextphase-board-rules/document.ts";
 import { objectType, textBox, kindInfo } from "nextphase-board-rules/objects/registry.ts";
 import { textUnits } from "nextphase-board-rules/styles.ts";
+import { baselineOffset } from "../geometry";
 import { lineOffset } from "../text-runs";
 import type { View } from "../view";
 import type { ObjectLayout } from "./note-body";
@@ -23,11 +24,11 @@ export function ShapeBody({ o, layout, selected, inline, view, pixelScale }: {
     {polygon ? <Line points={polygon} closed lineJoin="round" {...fill} /> : round ? <Ellipse {...ellipse} {...fill} /> : <Rect {...rect} {...fill} />}
     {polygon ? <Line points={polygon} closed lineJoin="round" {...body} /> : round ? <Ellipse {...ellipse} {...body} /> : <Rect {...rect} {...body} />}
     {!(inline && selected.has(o.id)) && lines.map((line, i) => line.pieces.map((p, j) => <Text key={i + ":" + j}
-      fontFamily="system-ui" fontSize={textUnits(o.textSize)} lineHeight={1.45}
+      fontFamily={p.style.family ?? "system-ui"} fontSize={textUnits(o.textSize)} lineHeight={1.45}
       fontStyle={p.style.italic ? p.style.bold ? "italic bold" : "italic" : p.style.bold ? "bold" : "normal"}
-      textDecoration={p.style.strike ? "line-through" : ""} text={p.text} fill={record.textColor(o)}
+      textDecoration={p.style.strike ? "line-through" : ""} text={p.marker ?? p.text} fill={record.textColor(o)}
       x={box.x + lineOffset(o.align, box.width, line.width) + p.x}
-      y={box.y + Math.max(0, (box.height - lines.length * lineHeight) / 2) + i * lineHeight} />))}
+      y={box.y + Math.max(0, (box.height - lines.length * lineHeight) / 2) + i * lineHeight + baselineOffset(font, p.style)} />))}
     {!(inline && selected.has(o.id)) && layout.links.map(span => {
       const x = box.x + lineOffset(o.align, box.width, span.lineWidth) + span.x;
       const lineTop = box.y + Math.max(0, (box.height - lines.length * lineHeight) / 2) + span.line * lineHeight;

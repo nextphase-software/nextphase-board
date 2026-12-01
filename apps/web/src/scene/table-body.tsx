@@ -8,6 +8,7 @@ import { cellBox, TABLE_LEVEL, cellLineHeight, selectionOutlines, tableGridLines
 
 import { dropLine, type TableDragDrawing } from "../table-arrange";
 import { cellColor, cellFill } from "../table-format";
+import { baselineOffset } from "../geometry";
 import { lineOffset } from "../text-runs";
 
 const grid = "#d9dfe7";
@@ -22,9 +23,9 @@ function cellTexts(object: TableItem, layout: TableLayout, keep: (cell: TableIte
       const lineHeight = cellLineHeight(styled.size), width = b.width - TABLE_INSET * 2;
       return <Group key={cellKey(cell)} x={b.x + TABLE_INSET} y={b.y + TABLE_INSET}>
         {styled.lines.map((line, i) => <Group key={i} x={lineOffset(styled.align, width, line.width)} y={i * lineHeight}>
-          {line.pieces.map((piece, j) => <Text key={j} x={piece.x} direction={piece.direction} fontFamily="system-ui" fontSize={styled.size}
+          {line.pieces.map((piece, j) => <Text key={j} x={piece.x} y={piece.style.family ? baselineOffset(styled.size, piece.style) : undefined} direction={piece.direction} fontFamily={piece.style.family ?? "system-ui"} fontSize={styled.size}
             lineHeight={lineHeight / styled.size} fontStyle={piece.style.bold ? "bold" : "normal"}
-            textDecoration={piece.style.strike ? "line-through" : ""} fill={cellColor(piece.style.color)} text={piece.text} />)}
+            textDecoration={piece.style.strike ? "line-through" : ""} fill={cellColor(piece.style.color)} text={piece.marker ?? piece.text} />)}
         </Group>)}
         {styled.links.map((link, i) => <Line key={i} points={[link.x, link.line * lineHeight + styled.size + 2,
           link.x + link.width, link.line * lineHeight + styled.size + 2]} stroke="#7051cf" strokeWidth={1} />)}

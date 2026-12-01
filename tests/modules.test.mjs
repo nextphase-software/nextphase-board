@@ -54,9 +54,9 @@ function webImportProblems(content, file = "") {
 
 test("the package holds exactly its modules", () => {
   assert.deepEqual(rulesParts, [
-    "document.ts", "marks.ts", "objects/connector.ts", "objects/image.ts", "objects/link.ts", "objects/mind-node.ts", "objects/registry.ts",
+    "document.ts", "list-lines.ts", "marks.ts", "objects/connector.ts", "objects/image.ts", "objects/link.ts", "objects/mind-node.ts", "objects/registry.ts",
     "objects/section.ts", "objects/shape.ts", "objects/sticky.ts", "objects/stroke.ts", "objects/table.ts", "objects/tape.ts", "objects/text.ts", "objects/video.ts",
-    "platform.d.ts", "styles.ts", "text-link.ts", "transition.ts",
+    "platform.d.ts", "styles.ts", "text-link.ts", "transition.ts", "typefaces.ts",
   ]);
   for (const [name, content] of rulesContents) {
     assert.equal(content.split("\n")[0], "// SPDX-License-Identifier: Apache-2.0", name);
@@ -70,7 +70,7 @@ test("board rules import only their own files", () => {
 });
 
 test("the web app keeps no copy and imports by name", () => {
-  for (const name of ["document.ts", "marks.ts", "styles.ts", "objects", "document-adapter.ts"]) {
+  for (const name of ["document.ts", "list-lines.ts", "marks.ts", "styles.ts", "objects", "document-adapter.ts"]) {
     assert(!existsSync(new URL(name, source)), name);
   }
   let namesPackage = false;
@@ -116,7 +116,7 @@ test("the import guards catch each forbidden form", () => {
   }
 });
 
-test("screen parts contain exactly the thirty-nine screen modules named through 0011-W4 v1", () => {
+test("screen parts contain exactly the forty screen modules named through 0001-W28 v1", () => {
   assert.deepEqual(screenParts, [
     "arrange-controls.tsx",
     "board-panel.tsx",
@@ -156,6 +156,7 @@ test("screen parts contain exactly the thirty-nine screen modules named through 
     "tape-controls.tsx",
     "templates-panel.tsx",
     "tidy-up-bar.tsx",
+    "typeface-control.tsx",
     "zoom-controls.tsx",
   ]);
 });
@@ -450,6 +451,10 @@ test("object types import only siblings or styles, which never imports object ty
   for (const [name, content] of objectContents) {
     const declarations = content.matchAll(/\b(?:import|export)\s+(?:[^;]*?\s+from\s*)?["']([^"']+)["']/g);
     for (const declaration of declarations) {
+      if (name === "table.ts" && declaration[1] === "../typefaces.ts") {
+        assert.match(declaration[0], /^import type /);
+        continue;
+      }
       assert.match(declaration[1], /^(?:\.\/[^/]+\.ts|\.\.\/styles\.ts)$/, name);
     }
   }
@@ -476,7 +481,7 @@ test("rules modules ask the registry instead of naming types", () => {
   assert(!webRules.includes("document-adapter.ts"));
   assert(existsSync(new URL("../packages/board-sync/src/document-adapter.ts", import.meta.url)));
   const packageRules = readdirSync(rules).filter((name) => name.endsWith(".ts") && !name.endsWith(".d.ts")).sort();
-  assert.deepEqual(packageRules, ["document.ts", "marks.ts", "styles.ts", "text-link.ts", "transition.ts"]);
+  assert.deepEqual(packageRules, ["document.ts", "list-lines.ts", "marks.ts", "styles.ts", "text-link.ts", "transition.ts", "typefaces.ts"]);
   for (const name of [...webRules, ...files(new URL("state/", source)).map((n) => "state/" + n)]) {
     assert.deepEqual(typeNameUses(readFileSync(new URL(name, source), "utf8")), [], name);
   }

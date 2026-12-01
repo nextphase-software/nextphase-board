@@ -5,8 +5,10 @@ import { ALIGNMENTS, COLORS, TEXT_SIZES, type Style } from "nextphase-board-rule
 import { objectLabel } from "../sections";
 import { ADD_OPTIONS, isContainer, sectionIdea, hasRectangle, hasEnds, isLink, isMindNode } from "nextphase-board-rules/objects/registry.ts";
 import { hiddenIds } from "../mind-map";
-import { FLAGS, FLAG_LABELS, type Flag } from "nextphase-board-rules/marks.ts";
+import { FLAGS, FLAG_LABELS } from "nextphase-board-rules/marks.ts";
 import { Icon } from "../icons";
+import { TYPEFACES, type Typeface } from "nextphase-board-rules/typefaces.ts";
+import type { SelectionFormats, TextAction } from "../text-lists";
 import type { Rectangle } from "../resize";
 import type { ArrangeCommand } from "../arrange";
 import { clipboardReason, type ClipboardCommand, type Snapshot } from "../clipboard";
@@ -52,8 +54,8 @@ type Props = {
   selectionColor: Style["color"] | "";
   selectionSize: Style["textSize"] | "";
   selectionAlign: Style["align"] | "";
-  selectionFormats: Record<Flag, boolean>;
-  toggleFormat: (flag: Flag) => void;
+  selectionFormats: SelectionFormats;
+  toggleFormat: (action: TextAction) => void;
   selectionReason: string;
   changeStyle: <K extends keyof Style>(key: K, value: Style[K]) => void;
   command: (name: "Undo" | "Redo" | "Duplicate" | "Delete" | "Cut") => void;
@@ -77,6 +79,7 @@ export function ObjectsPanel({
   objectClipboard, clipboardState, clipboardCommand, create, view
 }: Props) {
   const ideas = board.objects.filter((o) => selected.has(o.id) && sectionIdea(o));
+  const textReason = selectionReason || (selectionFormats.hasText ? "" : "Add text first");
   const geometryReason = tidy.open ? TIDY_WAIT : !selected.size || readOnly || composing || busy ? selectionReason : board.objects.some((o) => selected.has(o.id) && hasRectangle(o)) ? "" : FOLLOW_REASON;
   const linkSelected = board.objects.some(object => selected.has(object.id) && isLink(object));
   const sizeReason = geometryReason || (tapeSelection.objects.length ? "Washi tape can't be resized."
@@ -156,6 +159,15 @@ export function ObjectsPanel({
           {!selectionSize && <option value="" disabled>Mixed</option>}
           {TEXT_SIZES.map((s) => <option key={s.name} value={s.name}>{s.label}</option>)}
         </select>
+        {!readOnly && <>
+          <label htmlFor="object-typeface">Typeface</label>
+          <select id="object-typeface" value={selectionFormats.typeface} disabled={!!textReason}
+            title={textReason || "Typeface"} aria-describedby="selection-reason"
+            onChange={event => toggleFormat({ typeface: event.target.value === "simple" ? undefined : event.target.value as Typeface })}>
+            {selectionFormats.typeface === "mixed" && <option value="mixed" disabled>Mixed</option>}
+            {TYPEFACES.map(face => <option key={face.name} value={face.name}>{face.label}</option>)}
+          </select>
+        </>}
         <label htmlFor="object-align">Alignment</label>
         <select id="object-align" value={selectionAlign} disabled={!!selectionReason}
           title={selectionReason || "Alignment"} aria-describedby="selection-reason"
@@ -173,6 +185,12 @@ export function ObjectsPanel({
               if (!(document.activeElement instanceof HTMLTextAreaElement)) e.currentTarget.focus();
               toggleFormat(flag);
             }}>{FLAG_LABELS[flag]}</button>)}
+          {!readOnly && <button aria-pressed={selectionFormats.list} disabled={!!textReason}
+            title={textReason || "Bulleted list"} aria-describedby="selection-reason" onMouseDown={event => event.preventDefault()}
+            onClick={event => {
+              if (!(document.activeElement instanceof HTMLTextAreaElement)) event.currentTarget.focus();
+              toggleFormat("bullet");
+            }}>Bulleted list</button>}
         </span>
         </>}
       </div>}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Group, Line, Rect, Text } from "react-konva";
 import type { RectangleItem as Item } from "nextphase-board-rules/document.ts";
-import { TEXT_INSET, TEXT_LAYOUT } from "../geometry";
+import { baselineOffset, TEXT_INSET, TEXT_LAYOUT } from "../geometry";
 import { objectType } from "nextphase-board-rules/objects/registry.ts";
 import { textUnits } from "nextphase-board-rules/styles.ts";
 import { lineOffset, type LinkSpan, type RunLine } from "../text-runs";
@@ -65,14 +65,14 @@ export function NoteBody({ o, layout, selected, inline, view, pixelScale }: Prop
             fillLinearGradientColorStops={[0, objectType(o.type).textColor(o), 1, objectType(o.type).textColor(o) + "00"]}
           /> : layout.runs.map((line, i) => line.pieces.map((piece, j) => <Text
             key={i + ":" + j}
-            fontFamily={TEXT_LAYOUT.fontFamily}
+            fontFamily={piece.style.family ?? TEXT_LAYOUT.fontFamily}
             lineHeight={TEXT_LAYOUT.lineHeight}
             fontSize={textUnits(o.textSize)}
             fontStyle={piece.style.italic ? piece.style.bold ? "italic bold" : "italic" : piece.style.bold ? "bold" : "normal"}
             textDecoration={piece.style.strike ? "line-through" : ""}
             x={o.x + TEXT_INSET + lineOffset(o.align, o.width - 2 * TEXT_INSET, line.width) + piece.x}
-            y={o.y + TEXT_INSET + i * textUnits(o.textSize) * TEXT_LAYOUT.lineHeight}
-            text={piece.text}
+            y={o.y + TEXT_INSET + i * font * TEXT_LAYOUT.lineHeight + baselineOffset(font, piece.style)}
+            text={piece.marker ?? piece.text}
             fill={objectType(o.type).textColor(o)}
             fillPriority={layout.limited ? "linear-gradient" : "color"}
             fillLinearGradientStartPoint={{ x: 0, y: layout.fadeStart - i * textUnits(o.textSize) * TEXT_LAYOUT.lineHeight }}

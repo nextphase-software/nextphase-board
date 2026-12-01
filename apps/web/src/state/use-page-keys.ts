@@ -2,10 +2,10 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { BoardV14 as Board } from "nextphase-board-rules/document.ts";
 import type { ClipboardCommand } from "../clipboard";
-import type { Flag } from "nextphase-board-rules/marks.ts";
+import { listShortcut, type TextAction } from "../text-lists";
 
 import { nativePasteKey } from "../images.ts";
-import { isLinkShortcut } from "../text-links";
+import { isLinkShortcut, isMac } from "../text-links";
 import { hiddenIds, type MapCommand } from "../mind-map";
 
 import type { BoardVoting } from "../team/voting";
@@ -18,7 +18,7 @@ type Input = {
   arranging?: () => boolean;
   command: (name: "Undo" | "Redo" | "Duplicate" | "Delete" | "Cut" | MapCommand) => string | undefined;
   clipboardCommand: (name: ClipboardCommand, keyboard?: "canvas" | "descendant") => "native" | void;
-  toggleFormat: (flag: Flag) => void;
+  toggleFormat: (action: TextAction) => void;
   model: RefObject<Board>;
   cancel: () => void;
   scene: RefObject<HTMLDivElement | null>;
@@ -69,7 +69,7 @@ export function usePageKeys({
       if (key === "k" && e.shiftKey && !composing && !e.nativeEvent.isComposing) { e.preventDefault(); chooseImages(); return; }
       if (key === "z" || (key === "y" && e.ctrlKey && !e.metaKey && !e.shiftKey)) {
         e.preventDefault();
-        if (e.target instanceof Element && e.target.closest(".table-format-menu,.link-bar")) return;
+        if (e.target instanceof Element && e.target.closest(".table-format-menu,.typeface-menu,.link-bar")) return;
         command(key === "y" || e.shiftKey ? "Redo" : "Undo");
         return;
       }
@@ -87,6 +87,8 @@ export function usePageKeys({
         return;
       }
       if (e.target === scene.current && !composing && !e.nativeEvent.isComposing) {
+        const list = listShortcut(e, isMac(navigator.platform));
+        if (list) { e.preventDefault(); toggleFormat(list); return; }
         const flag = key === "b" && !e.shiftKey ? "bold"
           : key === "i" && !e.shiftKey ? "italic" : key === "x" && e.shiftKey ? "strike" : null;
         if (flag) { e.preventDefault(); toggleFormat(flag); return; }

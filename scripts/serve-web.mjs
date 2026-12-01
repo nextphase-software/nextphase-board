@@ -16,6 +16,7 @@ const types = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
+  ".woff2": "font/woff2",
 };
 createServer(async (req, res) => {
   if (req.headers.host !== `127.0.0.1:${port}` || req.method !== "GET") {

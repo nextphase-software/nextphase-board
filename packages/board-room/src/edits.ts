@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { held, isPictureType, isVideoType } from "./pictures.ts";
 import * as Y from "yjs";
+import { validTypeface } from "nextphase-board-rules/typefaces.ts";
 import { readBoard } from "nextphase-board-sync/codec.ts";
 import { pasteGeometry, pasteOrders, projectedPaste, sameValue, type TablePaste } from "nextphase-board-sync/document-adapter.ts";
 import { pasteIdentity } from "nextphase-board-sync/undo.ts";
@@ -78,9 +79,10 @@ function checkedWrites(before: Y.Doc, after: Y.Doc, update: Uint8Array, guard: T
     if (raw.content instanceof Y.ContentString) return !item.deleted;
     if (!(raw.content instanceof Y.ContentFormat)) return false;
     const { key: attribute, value } = raw.content;
-    if (!["bold", "strike", "color", "link"].includes(attribute)) return false;
+    if (!["bold", "strike", "color", "typeface", "link"].includes(attribute)) return false;
     if (value === null) return true;
     if (attribute === "bold" || attribute === "strike") return value === true;
+    if (attribute === "typeface") return validTypeface(value);
     if (attribute === "color") return COLORS.some(color => color.name === value);
     if (typeof value !== "string") return false;
     const address = linkAddress(value);
@@ -134,7 +136,7 @@ export async function evaluatePaste(doc: Y.Doc, before: BoardV14, update: Uint8A
     Y.applyUpdate(candidate, update);
     if (candidate.store.pendingStructs || candidate.store.pendingDs || !checkedWrites(doc, candidate, update, guard)) return refuse("invalid_update");
     const after = readBoard(candidate);
-    if (after.schemaVersion !== 19) return refuse("invalid_document");
+    if (after.schemaVersion !== 20) return refuse("invalid_document");
     try { validate(after); } catch { return refuse("invalid_document"); }
     let canonicalAfter: string;
     try { canonicalAfter = canonical(after); } catch { return refuse("document_too_large"); }
@@ -171,7 +173,7 @@ export function evaluate(doc: Y.Doc, before: BoardV14, update: Uint8Array, stora
     let changed = promote(doc, candidate, update);
     let after: ReturnType<typeof readBoard>;
     try { after = readBoard(candidate); } catch { return { kind: "refused", reason: "invalid_update" }; }
-    if (after.schemaVersion !== 19) return { kind: "refused", reason: "invalid_document" };
+    if (after.schemaVersion !== 20) return { kind: "refused", reason: "invalid_document" };
     const pages = after.pages;
     if (after.objects.some(o => !pages.some(p => p.id === o.page))) return { kind: "refused", reason: "invalid_document" };
     const repaired = repair(candidate, before, after);
@@ -179,7 +181,7 @@ export function evaluate(doc: Y.Doc, before: BoardV14, update: Uint8Array, stora
     if (repaired.changed) after = readBoard(candidate);
     try {
       validate(after);
-      if (after.schemaVersion !== 19) throw Error();
+      if (after.schemaVersion !== 20) throw Error();
     } catch { return { kind: "refused", reason: "invalid_document" }; }
     try { canonical(after); } catch { return { kind: "refused", reason: "document_too_large" }; }
     try { checkTransition(before, after); } catch { return { kind: "refused", reason: "invalid_transition" }; }

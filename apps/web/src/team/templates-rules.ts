@@ -61,7 +61,7 @@ export function templateBoard(objects: unknown, read = false): BoardV14 {
     !o || typeof o !== "object" || Array.isArray(o) || "generation" in o || "order" in o || "page" in o)) throw Error("Invalid template");
   const boardId = crypto.randomUUID();
   const items = (read ? legacyTemplateObjects(objects) : objects) as typeof objects;
-  const board = upgrade(validate({ schemaVersion: 19, boardId, pages: [{ id: boardId, name: "Page 1" }], title: "Template", retiredGenerations: [],
+  const board = upgrade(validate({ schemaVersion: 20, boardId, pages: [{ id: boardId, name: "Page 1" }], title: "Template", retiredGenerations: [],
     objects: items.map((o, order) => ({ ...o, page: boardId, order, generation: crypto.randomUUID() })) }));
   if (!read && contentBytes(objects) > TEMPLATE_BYTES) throw Error("This is too large for a template. Select fewer objects.");
   return board;

@@ -112,14 +112,14 @@ async function change(s: Subjects, c: Client, mutate: (t: TableItem) => TableIte
 function fork(doc: Y.Doc) { const next = new Y.Doc(); Y.applyUpdate(next, Y.encodeStateAsUpdate(doc)); docs.add(next); return next; }
 
 check(425, "create and import bounded schema-14 tables and read legacy schema 13", async s => {
-  assert.equal((await exported(await create())).schemaVersion, 19);
+  assert.equal((await exported(await create())).schemaVersion, 20);
   const b = seed(s, 3, 4), t = tableAt(b);
   const served = await exported(await create(b));
-  assert.equal(served.schemaVersion, 19);
+  assert.equal(served.schemaVersion, 20);
   assert.deepEqual(tableAt(served), t);
   const { boardId, pages, title, retiredGenerations } = b;
   const legacy = { schemaVersion: 13, boardId, title, pages, objects: [], retiredGenerations };
-  assert.equal((await exported(await create(legacy))).schemaVersion, 19);
+  assert.equal((await exported(await create(legacy))).schemaVersion, 20);
   const refuses = async (document: unknown) => {
     const r = await request(`/workspaces/${fixture.workspace}/boards`, "owner", "POST", { title, document });
     assert.equal(r.status, 400);
@@ -319,7 +319,7 @@ check(429, "stored room upgrades and history and backup restores retain tables a
     const versions = await ok(versionRoot(id)), receipts = await driver.rows(id, "receipts");
     await driver.control({ board: id, roomSQL }); await driver.wake(id);
     const live = await exported(id);
-    assert.equal(live.schemaVersion, 19); assert.deepEqual(live, s.rules.upgrade(legacy));
+    assert.equal(live.schemaVersion, 20); assert.deepEqual(live, s.rules.upgrade(legacy));
     const c = await join(s, id, "owner");
     assert(!c.doc.getMap("board").has("pages")); assert(c.doc.getMap("board").get("pageMap") instanceof Y.Map);
     if (storage === 8 && schemaVersion === 13) {
@@ -350,7 +350,7 @@ check(429, "stored room upgrades and history and backup restores retain tables a
   const bytes = new TextEncoder().encode(s.rules.canonical(legacy));
   await driver.control({ board: oldBoard, roomSQL: [{ sql: "DELETE FROM version_chunks WHERE version_id=?", bindings: [oldVersion.id] },
     { sql: `INSERT INTO version_chunks VALUES (?,0,x'${Buffer.from(bytes).toString("hex")}')`, bindings: [oldVersion.id] }] });
-  await restore(oldBoard, oldVersion.id); assert.equal((await exported(oldBoard)).schemaVersion, 19);
+  await restore(oldBoard, oldVersion.id); assert.equal((await exported(oldBoard)).schemaVersion, 20);
 });
 
 check(430, "saving and inserting a team template twice remaps all table IDs", async s => {
@@ -468,7 +468,7 @@ check(480, "merge and split updates, malformed results, schema create and import
     }, 201)).import;
     const imported = await ok(workspace + "/boards", "owner", "POST", { title: "Table check", document, import: stage }, 201);
     const served = await exported(imported.id);
-    assert.equal(served.schemaVersion, 19);
+    assert.equal(served.schemaVersion, 20);
     assert.deepEqual(tableAt(served), s.rules.upgrade(document).objects[0]);
   }
 
@@ -607,7 +607,7 @@ check(481, "real sessions keep concurrent moves and inserts, refuse invalid span
   await editor.peer.close(); peers.delete(editor.peer);
   const versions = await waitTable(() => ok(path), value => value.versions.length === 2);
   const current = (await ok(path + "/" + versions.versions[0].id)).document;
-  assert.equal(current.schemaVersion, 19);
+  assert.equal(current.schemaVersion, 20);
   assert.equal(current.objects[0].merges.length, 1);
   await ok(path + "/" + old.id + "/restore", "owner", "POST",
     { requestId: rowId(), expectedRevision: versions.head.revision, expectedGeneration: versions.head.generation });
@@ -845,7 +845,7 @@ check(482, "guarded paste and Redo refuse terminal order keys before sending or 
   } finally { author.close(); }
 });
 
-check(484, "schema 18 history deduplicates adoption and schema 19 room and template writes keep marks and styled blanks", async s => {
+check(484, "schema 18 history deduplicates adoption and schema 20 room and template writes keep marks and styled blanks", async s => {
   const board = await create(), draft = declared17(board), { objects: [oldTable] } = draft;
   const merge = { row: oldTable.rows[0].id, column: oldTable.columns[0].id, rows: 1, columns: 2 };
   const legacy = { ...draft, schemaVersion: 18 as const, objects: [{ ...oldTable, merges: [merge] }] };
@@ -878,14 +878,14 @@ check(484, "schema 18 history deduplicates adoption and schema 19 room and templ
     [{ start: 0, end: 6, bold: true, link: "https://example.com/" }]));
   await editor.peer.close(); peers.delete(editor.peer);
   const version = await waitTable(() => ok(path), value => value.versions.length === 2);
-  assert.equal((await ok(path + "/" + version.versions[0].id)).document.schemaVersion, 19);
+  assert.equal((await ok(path + "/" + version.versions[0].id)).document.schemaVersion, 20);
   const live = await exported(board), table = tableAt(live), blank = { ...cell(table, 1, 0), fill: "blue" as const };
   const formatted = setTable(live, { ...table, cellStyles: [blank] });
   const { writeBoardFile, readBoardBundle } = await import("../../apps/web/src/board-file.ts");
   const file = new Blob([await writeBoardFile(formatted)]);
   const bundle = await readBoardBundle(file);
   assert.equal(bundle.fileVersion, 3);
-  assert.equal(bundle.board.schemaVersion, 19);
+  assert.equal(bundle.board.schemaVersion, 20);
   const imported = await create(bundle.board);
   assert.deepEqual(tableAt(await exported(imported)), tableAt(formatted));
   const { generation: _g, page: _p, order: _o, ...object } = tableAt(formatted);

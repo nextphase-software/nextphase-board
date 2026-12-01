@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { COLORS, TEXT_SIZES, type Style } from "../styles.ts";
+import type { Typeface } from "../typefaces.ts";
 
 export const MAX_COLUMNS = 20, MAX_ROWS = 50, MAX_CELL_TEXT = 1000, MAX_BOARD_CELLS = 5000;
 export const MIN_TABLE_SIZE = 64, MAX_TABLE_SIZE = 1000, COLUMN_WIDTH = 192, ROW_HEIGHT = 64;
@@ -10,7 +11,7 @@ export type CellRange = { from: CellAddress; to: CellAddress };
 export type TableBounds = { top: number; left: number; bottom: number; right: number };
 export type TableRefusal = "invalid" | "notRun" | "edge" | "merge" | "limit" | "single";
 export type LegacyTableCell = CellAddress & { text: string };
-export type CellMark = { start: number; end: number; bold?: true; strike?: true; color?: Style["color"]; link?: string };
+export type CellMark = { start: number; end: number; bold?: true; strike?: true; color?: Style["color"]; typeface?: Typeface; link?: string };
 export type CellContent = { text: string; marks: CellMark[] };
 export type TableCell = CellAddress & CellContent;
 export type CellStyleValues = { fill?: Style["color"]; size?: Style["textSize"]; align?: "center" | "right" };

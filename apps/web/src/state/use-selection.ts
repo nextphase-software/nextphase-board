@@ -2,7 +2,8 @@
 import { useState } from "react";
 import type { BoardV12 as Board, TableItem } from "nextphase-board-rules/document.ts";
 import { count } from "nextphase-board-rules/document.ts";
-import { FLAGS, formatted, formattedRange, type Flag, type TextSelection } from "nextphase-board-rules/marks.ts";
+import { FLAGS, formatted, formattedRange, rangeTypeface, type Flag, type TextSelection } from "nextphase-board-rules/marks.ts";
+import { listPressed, type SelectionFormats } from "../text-lists";
 import { isTape, isTable, objectType, isLink, isMedia, hasText, hasPoints, usesShapePaint, commonShapeValue, hasRectangle, hasEnds } from "nextphase-board-rules/objects/registry.ts";
 import { colorEntry, commonStyle } from "nextphase-board-rules/styles.ts";
 
@@ -48,11 +49,17 @@ export function useSelection({ board, drafts, textSelection }: Input) {
     borderStyle: commonShapeValue(shapes, (o) => o.border!.style), borderColor: commonShapeValue(shapes, (o) => o.border!.color) };
   const selectionColor = commonStyle(otherObjects, "color"), selectionSize = commonStyle(textIdeas, "textSize"), selectionAlign = commonStyle(textIdeas, "align");
   const targets = textIdeas.filter((o) => o.text.length > 0);
-  const selectionFormats = Object.fromEntries(FLAGS.map((flag) => [flag,
+  const flags = Object.fromEntries(FLAGS.map((flag) => [flag,
     item && hasText(item) && textSelection?.id === item.id && textSelection.end > textSelection.start
       ? formattedRange(item.marks, count(item.text), textSelection.start, textSelection.end, flag)
       : targets.length > 0 && targets.every((o) => formatted(o.marks, count(o.text), flag)),
   ])) as Record<Flag, boolean>;
+  const range = item && textSelection?.id === item.id ? textSelection : undefined;
+  const faces = targets.map(o => range && range.end > range.start && o.id === item?.id
+    ? rangeTypeface(o.marks, o.text, range.start, range.end) : rangeTypeface(o.marks, o.text));
+  const selectionFormats: SelectionFormats = { ...flags,
+    typeface: faces.every(face => face === faces[0]) ? faces[0] ?? "simple" : "mixed",
+    list: listPressed(range ? [{ text, range }] : targets), hasText: range ? text.length > 0 : targets.length > 0 };
   const colourLabel = selectionColor ? colorEntry(selectionColor).label : "Mixed";
   return {
     tableName: table ? numberedObjectLabel(board, table) : "", tableSelection, tableAnnouncement, chooseTable, tapeSelection, strokeSelection, ideas, connectors, connectorOnly, shapeSelection, richText, selected, setSelected, selectionKey, selectedId, item, text,

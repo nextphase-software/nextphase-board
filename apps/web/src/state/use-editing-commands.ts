@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useRef, useState, type ClipboardEvent, type Dispatch, type DragEvent, type RefObject, type SetStateAction } from "react";
+import { flushSync } from "react-dom";
 import { count, tableCellCount, type Board as SavedBoard, type BoardV14 as Board, type ItemV14 as Item } from "nextphase-board-rules/document.ts";
 import { catalog } from "../activities/catalog";
 import { activityPreview, insertActivity, readActivity, type Activity, type Preview } from "../activities";
-import { codePointOffset, formatted, toggle, type Flag } from "nextphase-board-rules/marks.ts";
+import { codePointOffset, formatted, setTypeface, toggle } from "nextphase-board-rules/marks.ts";
+import { applySplices, listAlternatives, listPressed, toggleList, type Range, type TextAction } from "../text-lists";
+import { toUnits } from "../text-links";
 import { deleteObject, duplicate, record, redo, undo, type History } from "../history";
 import { savedHeight, type ResolvedItem } from "../geometry";
 import { textUnits, type Style } from "nextphase-board-rules/styles.ts";
 import type { View } from "../view";
 import { arrangePositions, arrangeReason, isOrderCommand, type ArrangeCommand } from "../arrange";
 import { assignSection, commandObjectLabel, orderInBands, wrapReason, wrapSelection } from "../sections";
-import { isTape, type TapePattern, type ConnectorStyle, type End, objectType, isMedia, isLink, isVideo, pictureOf, hasRectangle, hasText, isTable, insertAxis, deleteAxis, cellText, cellAt, cellIndex, setCell, hasPoints, isDrawingTool, type InkWeight, hasEnds, usesShapePaint, changeKind, changeFill, changeBorder, paintOf, paintAfterStep, isMindNode, type ShapeKeys, type ShapePaint } from "nextphase-board-rules/objects/registry.ts";
+import { isTape, type TapePattern, type ConnectorStyle, type End, objectType, isMedia, isLink, isVideo, pictureOf, hasRectangle, hasText, isTable, insertAxis, deleteAxis, cellText, cellAt, cellIndex, cellStyle, setCell, hasPoints, isDrawingTool, type InkWeight, hasEnds, usesShapePaint, changeKind, changeFill, changeBorder, paintOf, paintAfterStep, isMindNode, type ShapeKeys, type ShapePaint } from "nextphase-board-rules/objects/registry.ts";
 import { addChild, addSibling, collapse, descendants, hiddenIds, settle, withHiddenDescendants, MAP_WORDS, type MapCommand, type MeasureNode } from "../mind-map";
 import { editingCommandReason } from "../commands";
 import { groupObjects, groupReason, ungroupObjects } from "../group";
@@ -33,7 +36,7 @@ import { addTableData, gridCsv, gridTsv, isCanvasPasteTarget, isCsvFile, isSprea
   type TableDataAnchor, type TableDataItem } from "../table-csv";
 import { CELL_COPY_REFUSED, CELL_LIMIT_REFUSED, CELL_MIME, CELL_PACKET_BYTES, CELL_PACKET_REFUSED, CELL_READ_REFUSED, CELL_SELECTION_REFUSED,
   cellPacket, cellPacketGrid, encodeCellPacket, pasteCells, readCellPacket, type CellPacket } from "../table-cell-clipboard";
-import { formatCellDraft, formatTable, tableFormatState, type TableFormatAction } from "../table-format";
+import { draftLists, formatCellDraft, formatTable, setTableCellStyle, tableFormatState, validateTableEdit, type TableFormatAction } from "../table-format";
 
 type Input = {
   tableSelection?: TableSelection;
@@ -605,11 +608,27 @@ export function useEditingCommands({
     if (!table || !tableSelection || voting() || clipboardState.readOnly || hosted?.canEdit === false ||
         editingState.composing || editingState.pointerGesture) return;
     if (draft) {
-      if (count(draft.text) <= 1000) tableEntry!.setDraft(formatCellDraft(table, draft, action, tableEntry?.range.current));
+      if (count(draft.text) > 1000) return;
+      const range = tableEntry?.range.current;
+      if (action.kind === "list") {
+        for (const change of draftLists(draft, action.value, range)) {
+          const next = change.draft;
+          const changed = setCell(table, draft.cell, next.text, next.marks);
+          const candidate = growTableRows(setTableCellStyle(changed, draft.cell, { ...cellStyle(table, draft.cell), ...draft.style }));
+          if (!withinBoardLimit({ ...model.current, objects: model.current.objects.map(o => o === table ? candidate : o) })) continue;
+          flushSync(() => { tableEntry!.setDraft(next); tableEntry!.setRange(change.range); });
+          restoreRange(tableEntry!.editor.current, change.range);
+          break;
+        }
+      } else {
+        const next = formatCellDraft(table, draft, action, range);
+        if (next !== draft) tableEntry!.setDraft(next);
+      }
       return;
     }
     if (commandReason) return;
-    const next = formatTable(table, tableSelection, action);
+    const next = formatTable(table, tableSelection, action, candidate =>
+      withinBoardLimit({ ...model.current, objects: model.current.objects.map(o => o === table ? candidate : o) }));
     if (next === table) return;
     try {
       const candidate = { ...model.current, objects: model.current.objects.map(o => o === table ? next : o) };
@@ -622,6 +641,7 @@ export function useEditingCommands({
   const tableFormat = formattingTable && tableSelection ? {
     state: tableFormatState(formattingTable, tableSelection, draft, tableEntry?.range.current), editing: !!draft,
     cellLevel: tableSelection.kind !== TABLE_LEVEL, revision: tableEntry?.surfaceRevision.current ?? 0, key: JSON.stringify([model.current.boardId, pages.id, formattingTable.generation, tableSelection]),
+    typefaceKey: JSON.stringify(draft ? [draft.text, draft.marks, tableEntry?.range.current] : formattingTable.cells),
     apply: applyFormat, copy: menuCopy, paste: menuPaste, export: exportSelection, commit: () => tableEntry?.commit.current() ?? true,
     editor: tableEntry?.editor, range: tableEntry?.range, copyReason: copyReason(),
   } : undefined;
@@ -687,12 +707,74 @@ export function useEditingCommands({
     });
     commit({ ...model.current, objects }, true);
   }
-  function toggleFormat(flag: Flag) {
+  function withinBoardLimit(board: Board) {
+    try { validateTableEdit(board, !hosted); return true; }
+    catch { return false; }
+  }
+  function restoreRange(field: HTMLTextAreaElement | null, range: Range) {
+    if (field?.isConnected) field.setSelectionRange(toUnits(field.value, range.start), toUnits(field.value, range.end));
+  }
+  function toggleFormat(flag: TextAction) {
     if (selectedTable()) {
-      if (flag !== "italic") applyFormat({ kind: flag });
+      if (typeof flag === "object") applyFormat({ kind: "typeface", value: flag.typeface });
+      else if (flag === "bullet" || flag === "number") applyFormat({ kind: "list", value: flag });
+      else if (flag !== "italic") applyFormat({ kind: flag });
       return;
     }
     if (selectionReason || model.current.objects.some((o) => selected.has(o.id) && hasRectangle(o) && !isMedia(o) && !isLink(o) && !objectType(o.type).richText)) return;
+    if (typeof flag === "object" || flag === "bullet" || flag === "number") {
+      if (clipboardState.readOnly || hosted?.canEdit === false || editingState.composing || editingState.pointerGesture || voting()) return;
+      const field = editor.current;
+      const editing = field && field === document.activeElement && selected.size === 1;
+      const range = editing ? { start: codePointOffset(field.value, field.selectionStart), end: codePointOffset(field.value, field.selectionEnd) } : undefined;
+      const board = model.current;
+      const targets = board.objects.filter(hasRectangle).filter(hasText)
+        .filter(o => selected.has(o.id) && objectType(o.type).richText && o.text.length > 0);
+      if (!targets.length || editing && field.value !== targets[0].text) return;
+      let candidate = board, nextRange: Range | undefined;
+      const remove = typeof flag === "string" && listPressed(targets.map(o => ({ text: o.text, range })), flag);
+      function admit(next: typeof targets[number]) {
+        if (objectType(next.type).growsWithText)
+          next = { ...next, height: savedHeight(next, lineCount(next), textUnits(next.textSize)) };
+        const updated = { ...candidate, objects: candidate.objects.map(existing => existing.id === next.id ? next : existing) };
+        if (!withinBoardLimit(updated)) return false;
+        candidate = updated;
+        return true;
+      }
+      for (const o of targets) {
+        if (typeof flag === "object") {
+          const chosen = range && range.start !== range.end ? range : { start: 0, end: count(o.text) };
+          const marks = setTypeface(o.marks, o.text, chosen.start, chosen.end, flag.typeface);
+          if (JSON.stringify(marks) !== JSON.stringify(o.marks)) admit({ ...o, marks });
+        } else {
+          const edit = toggleList(o.text, flag, range, remove);
+          for (const change of listAlternatives(edit)) {
+            if (!change.splices.length) continue;
+            const changed = applySplices(o.text, o.marks, change.splices);
+            if (count(changed.text) > objectType(o.type).textLimit || !admit({ ...o, ...changed })) continue;
+            nextRange = change.range;
+            break;
+          }
+        }
+      }
+      if (candidate === board) return;
+      const apply = () => {
+        if (!commit(candidate, true)) return;
+        if (!editing) setInline(false);
+        if (typeof flag === "string") setDrafts(old => {
+          const drafts = { ...old };
+          for (const o of candidate.objects.filter(hasText)) {
+            if (selected.has(o.id) && Object.hasOwn(drafts, o.id)) drafts[o.id] = o.text;
+          }
+          return drafts;
+        });
+      };
+      if (editing && nextRange) {
+        flushSync(apply);
+        restoreRange(field, nextRange);
+      } else apply();
+      return;
+    }
     finishTextSession();
     const field = editor.current;
     const beingEdited = field === document.activeElement && selected.size === 1;

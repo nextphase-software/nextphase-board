@@ -52,7 +52,7 @@ for (const [i, entry] of catalog.entries()) {
     const written = JSON.parse(await writeBoardFile(board));
     assert.equal(written.fileVersion, 3);
     const payload = JSON.parse(written.payload);
-    assert.equal(JSON.parse(payload.document).schemaVersion, 19);
+    assert.equal(JSON.parse(payload.document).schemaVersion, 20);
     assert.deepEqual(payload, { document: canonical(upgrade(board)), assets: [] });
   });
 }

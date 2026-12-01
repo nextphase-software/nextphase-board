@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { teamSettings } from "./team-settings.mjs";
-import { checkBundle } from "./check-notices.mjs";
+import { checkBundle, fontAssets } from "./check-notices.mjs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 const root = fileURLToPath(new URL("../", import.meta.url)),
   app = resolve(root, "apps/web"),
   require = createRequire(resolve(app, "package.json"));
@@ -56,8 +56,16 @@ if (previewOrigin && !origins.includes(previewOrigin)) origins.push(previewOrigi
 await writeFile(resolve(out, "index.html"), origins.length
   ? index.replace("connect-src 'none'", `connect-src ${origins.join(" ")}`) : index);
 await copyFile(resolve(app, "style.css"), resolve(out, "style.css"));
+const { files, css } = await fontAssets();
+const fonts = resolve(out, "fonts");
+await mkdir(fonts, { recursive: true });
+for (const file of await readdir(fonts)) {
+  if (!files.has(file)) await rm(resolve(fonts, file), { recursive: true });
+}
+await Promise.all([...files].map(([file, original]) => copyFile(original, resolve(fonts, file))));
+await writeFile(resolve(out, "fonts.css"), css);
 await copyFile(
-  resolve(root, `docs/architecture/0001-runtime-notices-v${team ? 3 : 1}.txt`),
+  resolve(root, `docs/architecture/0001-runtime-notices-v${team ? 5 : 4}.txt`),
   resolve(out, "THIRD_PARTY_NOTICES.txt"),
 );
 await checkBundle(result.metafile, out);

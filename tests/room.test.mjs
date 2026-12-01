@@ -245,7 +245,7 @@ for (const [version, maximum] of [[10, false], [11, false], [12, false], [12, tr
         assert.deepEqual(served, JSON.parse(canonical(upgrade(board))));
         assert.deepEqual(served.pages, [{ id: board.boardId, name: "Page 1" }]);
         assert(served.objects.every(object => object.page === board.boardId));
-        assert.equal(readBoard(f.room.doc).schemaVersion, 19);
+        assert.equal(readBoard(f.room.doc).schemaVersion, 20);
         assert.deepEqual(f.storage.all("SELECT * FROM edits"), []); assert.deepEqual(unchanged(), before);
         if (maximum) assert.equal(payloadBytes(canonical(served)), 2097152);
       }
@@ -286,4 +286,62 @@ test("the exact 2 MiB text fixture saves on the hosted default page and refuses 
     assert.equal(meta(f.storage, "revision"), 50); assert.deepEqual(f.storage.all("SELECT * FROM receipts"), receipts);
     assert.equal(await f.room.export(connection.attachment()), canonical(board));
   } finally { adapter.destroy(); f.room.doc.destroy(); f.storage.close(); }
+});
+
+test("X14-W6 stored schema 19 adopts once with styled cells and original Y.Text identities", async t => {
+  const { room, storage } = fixture();
+  const { canonical, validate } = await import("../packages/board-rules/src/document.ts");
+  const { readBoard, readLiveBoard } = await import("../packages/board-sync/src/codec.ts");
+  const old = new Y.Doc();
+  t.after(() => { room.doc.destroy(); old.destroy(); storage.close(); });
+  await room.load();
+  const boardId = room.boardId, table = crypto.randomUUID(), generation = crypto.randomUUID();
+  const row = crypto.randomUUID(), column = crypto.randomUUID(), key = row + ":" + column;
+  const marks = [{ start: 0, end: 6, bold: true, color: "blue", link: "https://example.com/" }];
+  old.transact(() => {
+    const root = old.getMap("board");
+    root.set("schemaVersion", 19);
+    root.set("boardId", boardId);
+    root.set("title", "Room");
+    root.set("pageMap", new Y.Map([[boardId, new Y.Map([["name", "Page 1"], ["order", "V"]])]]));
+    const shared = new Y.Map(Object.entries({
+      generation, type: "table", page: boardId, order: 0, group: null, section: null,
+      place: { x: 0, y: 0 }, tableStyle: { textSize: "medium" }, mergeMap: new Y.Map(),
+      cellStyleMap: new Y.Map([[key, { fill: "rose", align: "right" }]]),
+      rowMap: new Y.Map([[row, new Y.Map([["order", "V"], ["height", 64]])]]),
+      columnMap: new Y.Map([[column, new Y.Map([["order", "V"], ["width", 192]])]]),
+    }));
+    old.getMap("objects").set(table, shared);
+    const cell = new Y.Text();
+    shared.set("cells", new Y.Map([[key, cell]]));
+    cell.insert(0, "• Task", { bold: true, color: "blue", link: "https://example.com/" });
+  });
+  const legacy = validate(readBoard(old)), json = Buffer.from(canonical(legacy));
+  assert.equal(legacy.schemaVersion, 19);
+  assert.deepEqual(legacy.objects[0].cells[0].marks, marks);
+  assert.throws(() => readLiveBoard(old), /invalid_update/);
+  storage.exec("DELETE FROM snapshot_chunks");
+  storage.exec("INSERT INTO snapshot_chunks VALUES (0,'json',0,?)", json);
+  storage.exec("INSERT INTO snapshot_chunks VALUES (0,'yjs',0,?)", Y.encodeStateAsUpdate(old));
+  setMeta(storage, "history_capture_sha256", createHash("sha256").update(json).digest("hex"));
+  setMeta(storage, "history_capture_bytes", json.length);
+  storage.exec("INSERT INTO identifiers VALUES (?,?,0)", table, generation);
+  const identity = doc => {
+    const object = doc.getMap("objects").get(table);
+    return [object.get("cellStyleMap")._item.id, object.get("cells").get(key)._item.id,
+      Y.createRelativePositionFromTypeIndex(object.get("cells").get(key), 3).item];
+  };
+  const original = identity(old);
+  room.initialized = false;
+  await room.load();
+  assert.deepEqual(readLiveBoard(room.doc), { ...legacy, schemaVersion: 20 });
+  assert.deepEqual(identity(room.doc), original);
+  const delta = Y.decodeUpdate(Y.encodeStateAsUpdate(room.doc, Y.encodeStateVector(old))).structs;
+  assert.equal(delta.length, 1);
+  assert.deepEqual(delta[0].id, room.doc.getMap("board")._map.get("schemaVersion").id);
+  assert.equal(delta[0].content.getContent()[0], 20);
+  const count = storage.all("SELECT * FROM versions").length;
+  await room.history.automatic("last_close");
+  assert.equal(storage.all("SELECT * FROM versions").length, count);
+  assert.equal(meta(storage, "revision"), 0);
 });

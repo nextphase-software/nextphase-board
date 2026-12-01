@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { tableCellCount, type BoardV19, type TableItem } from "nextphase-board-rules/document.ts";
+import { tableCellCount, type BoardV20, type TableItem } from "nextphase-board-rules/document.ts";
 import { cellMarkOf, validCellMarks } from "nextphase-board-rules/marks.ts";
 import { cellAt, cellContent, cellIndex, cellKey, insertAxis, MAX_BOARD_CELLS, MAX_COLUMNS, MAX_ROWS, mergeOf, setCell,
   validCellText, type CellAddress, type CellContent } from "nextphase-board-rules/objects/registry.ts";
@@ -77,9 +77,9 @@ function madeSelection(table: TableItem, addresses: CellAddress[]): TableSelecti
   return { kind: "cells", id: table.id, cells: addresses };
 }
 
-export function pasteCells(board: BoardV19, table: TableItem, selection: TableSelection, packet: CellPacket,
+export function pasteCells(board: BoardV20, table: TableItem, selection: TableSelection, packet: CellPacket,
     { localDraft = false, newId = () => crypto.randomUUID() }: { localDraft?: boolean; newId?: () => string } = {}):
-  { reason: string } | { board: BoardV19; table: TableItem; addresses: CellAddress[]; selection: TableSelection } | null {
+  { reason: string } | { board: BoardV20; table: TableItem; addresses: CellAddress[]; selection: TableSelection } | null {
   const cells = selectionCells(table, selection);
   if (selection.id !== table.id || selection.kind === TABLE_LEVEL || !cells.length) return { reason: CELL_SELECTION_REFUSED };
   if (selection.kind === "cells" && madeSelection(table, cells).kind === "cells" ||

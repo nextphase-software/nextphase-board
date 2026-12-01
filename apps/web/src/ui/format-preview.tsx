@@ -12,7 +12,7 @@ export function CellFormatPreview({ layout, zoom, width }: { layout: ReturnType<
     {layout.lines.map((line, index) => <div key={index} style={{ top: index * height,
       left: lineOffset(layout.align, width, line.width) * zoom }}>
       {line.pieces.map((piece, i) => <span key={i} dir={piece.direction} style={{ left: piece.x * zoom, color: cellColor(piece.style.color),
-        fontWeight: piece.style.bold ? 700 : undefined, textDecoration: piece.style.strike ? "line-through" : undefined }}>{piece.text}</span>)}
+        fontFamily: piece.style.family, fontWeight: piece.style.bold ? 700 : undefined, textDecoration: piece.style.strike ? "line-through" : undefined }}>{piece.text}</span>)}
     </div>)}
     {layout.links.map((link, i) => <span key={i} className="table-preview-link" style={{ left: link.x * zoom,
       top: link.line * height + (layout.size + 2) * zoom, width: link.width * zoom }} />)}

@@ -19,6 +19,9 @@
     "serve:fixtures": "node ../../scripts/serve-web.mjs --fixtures"
   },
   "dependencies": {
+    "@fontsource/caveat": "5.3.0",
+    "@fontsource/jetbrains-mono": "5.3.0",
+    "@fontsource/source-serif-4": "5.3.1",
     "@supabase/auth-js": "2.118.0",
     "konva": "10.9.0",
     "nextphase-board-rules": "0.1.0",

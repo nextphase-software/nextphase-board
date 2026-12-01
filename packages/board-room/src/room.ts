@@ -230,9 +230,9 @@ export class Room {
       if (!details) throw new RoomError(404, "not_found");
       if (!page) throw new RoomError(503, "service_unavailable");
       const adapter = new Adapter();
-      const input = document ?? { schemaVersion: 19 as const, boardId: this.boardId, title: details.title, pages: [{ id: this.boardId, name: "Page 1" }], objects: [], retiredGenerations: [] };
+      const input = document ?? { schemaVersion: 20 as const, boardId: this.boardId, title: details.title, pages: [{ id: this.boardId, name: "Page 1" }], objects: [], retiredGenerations: [] };
       try {
-        if (![13, 14, 15, 16, 17, 18, 19].includes(validate(input).schemaVersion)) throw Error();
+        if (![13, 14, 15, 16, 17, 18, 19, 20].includes(validate(input).schemaVersion)) throw Error();
       } catch { throw new RoomError(400, "invalid_document"); }
       const board = upgrade(input);
       adapter.set(board);
@@ -271,7 +271,7 @@ export class Room {
     const legacy = meta(storage, "storage_version") === 7;
     const decoded = readBoard(this.doc, legacy);
     validate(decoded);
-    if (decoded.schemaVersion === 19) this.board = decoded;
+    if (decoded.schemaVersion === 20) this.board = decoded;
     else storage.transaction(() => {
       canonical(decoded);
       if (legacy) resetVoting(storage);
@@ -305,7 +305,7 @@ export class Room {
   // Snapshot the upgraded map at the existing revision, without a person's edit.
   private upgradeStored(decoded: DecodedBoard, legacy: boolean) {
     const version = decoded.schemaVersion;
-    if (![10, 11, 12, 13, 14, 15, 16, 17, 18].includes(version) || legacy && version > 13) throw Error("invalid_document");
+    if (![10, 11, 12, 13, 14, 15, 16, 17, 18, 19].includes(version) || legacy && version > 13) throw Error("invalid_document");
     this.doc.transact(() => {
       if (version < 13) {
         convertPages(this.doc, upgrade(decoded).pages);
@@ -314,9 +314,9 @@ export class Room {
       for (const object of this.doc.getMap<Y.Map<unknown>>("objects").values()) {
         if (!isTable({ type: String(object.get("type")) })) continue;
         if (version < 18) object.set("mergeMap", new Y.Map());
-        object.set("cellStyleMap", new Y.Map());
+        if (version < 19) object.set("cellStyleMap", new Y.Map());
       }
-      this.doc.getMap("board").set("schemaVersion", 19);
+      this.doc.getMap("board").set("schemaVersion", 20);
     });
     this.board = readLiveBoard(this.doc); validate(this.board);
   }

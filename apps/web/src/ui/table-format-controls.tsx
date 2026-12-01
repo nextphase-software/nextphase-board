@@ -4,10 +4,13 @@ import { ALIGNMENTS, COLORS, TEXT_SIZES } from "nextphase-board-rules/styles.ts"
 import { cellColor, cellFill, type TableFormatAction, type TableFormatState } from "../table-format";
 import { isMac, toUnits, type LinkControls } from "../text-links";
 import { LinkGlyph } from "./link-bar";
+import { ListButton, loadTypefaceMenu, TypefaceLabel, TypefaceRows } from "./typeface-control";
 
-type Menu = "fill" | "size" | "align" | "actions";
+type Menu = "fill" | "typeface" | "size" | "align" | "actions";
+const typefaceTargets = new WeakMap<HTMLElement, string | undefined>();
 export type TableFormatModel = {
   state: TableFormatState; editing: boolean; cellLevel: boolean; key: string; revision: number;
+  typefaceKey?: string;
   apply(action: TableFormatAction): void;
   copy(): void; paste(): void; export(): void;
   commit(): boolean;
@@ -32,6 +35,7 @@ export function TableFormatControls({ model, visible, reason, readOnly, link }: 
     const button = root.querySelector<HTMLButtonElement>('[aria-expanded="true"]');
     button?.setAttribute("aria-expanded", "false");
     root.querySelectorAll<HTMLElement>(".table-format-menu").forEach(menu => { menu.hidden = true; });
+    typefaceTargets.delete(root);
     if (focus) restore(button ?? undefined);
   }
   function place(root: HTMLElement) {
@@ -43,8 +47,9 @@ export function TableFormatControls({ model, visible, reason, readOnly, link }: 
     panel.style.top = Math.max(8, Math.min(box.bottom + 9, window.innerHeight - height - 8)) + "px";
   }
   const keepField = (e: React.MouseEvent) => { if (editing) e.preventDefault(); };
-  function menuButton(name: Menu, label: string, value: ReactNode, disabled = !!reason) {
-    return <button type="button" className="table-format-trigger" aria-label={label} title={label}
+  function menuButton(name: Menu, label: string, value: ReactNode, disabled = !!reason, ownReason = "") {
+    return <button type="button" className={"table-format-trigger" + (name === "typeface" ? " table-typeface-trigger icon-button" : "")}
+      aria-label={label} title={ownReason || label}
       disabled={disabled} aria-haspopup="menu" aria-expanded={false} onMouseDown={keepField}
       onClick={e => {
         const button = e.currentTarget, root = button.closest<HTMLElement>(".table-format-controls")!;
@@ -54,10 +59,11 @@ export function TableFormatControls({ model, visible, reason, readOnly, link }: 
         button.setAttribute("aria-expanded", "true");
         const panel = root.querySelector<HTMLDivElement>(`[data-format-menu="${name}"]`)!;
         panel.hidden = false;
+        if (name === "typeface") { typefaceTargets.set(root, model.typefaceKey); loadTypefaceMenu(); }
         place(root);
         (panel.querySelector<HTMLButtonElement>('[aria-checked="true"]:not(:disabled)') ??
           panel.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? panel).focus();
-      }}>{value}<span className="tooltip">{reason || label}</span></button>;
+      }}>{value}<span className="tooltip">{ownReason || reason || label}</span></button>;
   }
   function toggle(kind: "bold" | "strike", label: string, value: string) {
     return <button className="table-format-trigger" aria-label={label} aria-pressed={state[kind]} title={label}
@@ -76,7 +82,7 @@ export function TableFormatControls({ model, visible, reason, readOnly, link }: 
     </button>;
   }
   function menuPanel(name: Menu, label: string, children: ReactNode) {
-    return <div className={"table-format-menu" + (name === "actions" ? " table-format-actions" : "")}
+    return <div className={"table-format-menu" + (name === "actions" ? " table-format-actions" : name === "typeface" ? " table-typeface-menu" : "")}
       hidden data-format-menu={name} data-cell-text-color={editing && name === "fill" ? "" : undefined} role="menu" tabIndex={-1} aria-label={label}
       onKeyDown={e => {
         e.stopPropagation();
@@ -96,12 +102,14 @@ export function TableFormatControls({ model, visible, reason, readOnly, link }: 
         buttons[index].focus();
       }}>{children}</div>;
   }
+  const textReason = reason || (state.hasText ? "" : "Add text first");
   const color = editing ? state.color : state.fill;
   const paint = editing ? cellColor : cellFill;
   const colorLabel = editing ? "Text color" : "Cell fill";
   const os = isMac(navigator.platform) ? "⌘" : "Ctrl+";
   return <div key={menuKey} className="table-format-controls" ref={root => {
     if (!root) return;
+    if (typefaceTargets.has(root) && typefaceTargets.get(root) !== model.typefaceKey) close(root);
     const outside = (event: Event) => {
       if (!(event.target instanceof Node) || root.contains(event.target) ||
           !root.querySelector(".table-format-menu:not([hidden])")) return;
@@ -125,6 +133,7 @@ export function TableFormatControls({ model, visible, reason, readOnly, link }: 
       {menuButton("fill", editing ? "Text color" : "Fill", <>
         <span className="table-format-chip" data-mixed={color === "mixed"} style={{ background: color === "mixed" ? undefined : paint(color) }} />
         <span aria-hidden="true">⌄</span></>, !!reason || editing && !state.hasText)}
+      {menuButton("typeface", "Typeface", <TypefaceLabel face={state.typeface} />, !!textReason, textReason)}
       {menuButton("size", "Text size", <>{state.size === "mixed" ? "Mixed sizes" : TEXT_SIZES.find(s => s.name === state.size)?.label}<span aria-hidden="true">⌄</span></>)}
       {toggle("bold", "Bold", "B")}
       {toggle("strike", "Strikethrough", "S")}
@@ -132,6 +141,7 @@ export function TableFormatControls({ model, visible, reason, readOnly, link }: 
         aria-pressed={link.pressed} disabled={link.disabled || !!reason} onMouseDown={keepField} onClick={link.run}>
         <LinkGlyph name="link" size={16} /><span className="tooltip">{reason || link.tooltip}</span>
       </button>}
+      <ListButton table pressed={state.list} reason={textReason} run={button => { model.apply({ kind: "list", value: "bullet" }); restore(button); }} />
       {menuButton("align", "Align", <>{state.align === "center" ? "Centre" : state.align === "right" ? "Right" :
         state.align === "mixed" ? "Mixed" : "Align"}<span aria-hidden="true">⌄</span></>)}
     </>}
@@ -144,6 +154,12 @@ export function TableFormatControls({ model, visible, reason, readOnly, link }: 
               model.apply({ kind: editing ? "color" : "fill", value: name });
               close(e.currentTarget.closest<HTMLElement>(".table-format-controls")!, true);
             }} />)}</div></>)}
+      {menuPanel("typeface", "Typeface", <TypefaceRows face={state.typeface} choose={(event, value) => {
+        const root = event.currentTarget.closest<HTMLElement>(".table-format-controls")!;
+        const valid = typefaceTargets.has(root) && typefaceTargets.get(root) === model.typefaceKey;
+        close(root, valid);
+        if (valid) model.apply({ kind: "typeface", value });
+      }} />)}
       {menuPanel("size", "Text size", TEXT_SIZES.map(({ name, label }) =>
         row(label, () => model.apply({ kind: "size", value: name }), name === state.size)))}
       {menuPanel("align", "Align", ALIGNMENTS.map(({ name, label }) =>

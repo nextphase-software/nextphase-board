@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as Y from "yjs";
+import { listItem } from "nextphase-board-rules/list-lines.ts";
 import { between, compareKeys, orderWrites, rebalance } from "./order-keys.ts";
 import { markOf, styleOf, upgrade, type Board, type TableItem } from "nextphase-board-rules/document.ts";
 import { connectorStyleOf, extraValues, hasEnds, hasRectangle, hasText, isMedia, isLink, isVideo, isTable, cellKey, cellStyleValues,
@@ -173,33 +174,70 @@ export function writePaste(doc: Y.Doc, guard: TablePaste): Uint8Array | "table_o
   return update;
 }
 
-function writeText(text: Y.Text, value: string, insert?: (offset: number, end: number) => void) {
-  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  const old = [...segmenter.segment(text.toString())].map((part) => part.segment);
-  const next = [...segmenter.segment(value)].map((part) => part.segment);
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function replacement(before: string, after: string) {
+  const old = [...graphemes.segment(before)].map(part => part.segment);
+  const next = [...graphemes.segment(after)].map(part => part.segment);
   let start = 0, end = 0;
   while (start < old.length && start < next.length && old[start] === next[start]) start++;
   while (end < old.length - start && end < next.length - start &&
     old[old.length - 1 - end] === next[next.length - 1 - end]) end++;
   const offset = old.slice(0, start).join("").length;
   const removed = old.slice(start, old.length - end).join("").length;
-  if (removed) text.delete(offset, removed);
   const inserted = next.slice(start, next.length - end).join("");
-  if (inserted) {
-    if (insert) insert(offset, offset + inserted.length);
+  return { offset, removed, inserted };
+}
+
+function textLines(text: string) {
+  let start = 0;
+  return text.split("\n").map(line => {
+    const prefix = listItem(line)?.prefix ?? "";
+    const result = { start, end: start + line.length, prefix, body: line.slice(prefix.length) };
+    start = result.end + 1;
+    return result;
+  });
+}
+
+function writeText(text: Y.Text, value: string, insert?: (offset: number, from: number, to: number) => void) {
+  const before = text.toString();
+  if (before === value) return;
+  const old = textLines(before), next = textLines(value);
+  const edits: { offset: number; from: number; removed: number; inserted: string }[] = [];
+  function add(oldStart: number, newStart: number, oldPart: string, newPart: string) {
+    if (oldPart === newPart) return;
+    const { offset, removed, inserted } = replacement(oldPart, newPart);
+    edits.push({ offset: oldStart + offset, from: newStart + offset, removed, inserted });
+  }
+  let head = 0, tail = 0;
+  while (head < old.length && head < next.length && old[head].body === next[head].body) head++;
+  while (tail < old.length - head && tail < next.length - head &&
+    old[old.length - 1 - tail].body === next[next.length - 1 - tail].body) tail++;
+  for (let i = 0; i < head; i++) add(old[i].start, next[i].start, old[i].prefix, next[i].prefix);
+  const oldFrom = old[head - 1]?.end ?? 0, nextFrom = next[head - 1]?.end ?? 0;
+  add(oldFrom, nextFrom, before.slice(oldFrom, old[old.length - tail]?.start),
+    value.slice(nextFrom, next[next.length - tail]?.start));
+  for (let i = tail; i > 0; i--) {
+    const a = old[old.length - i], b = next[next.length - i];
+    add(a.start, b.start, a.prefix, b.prefix);
+  }
+  for (const { offset, from, removed, inserted } of edits.reverse()) {
+    if (removed) text.delete(offset, removed);
+    if (!inserted) continue;
+    if (insert) insert(offset, from, from + inserted.length);
     else text.insert(offset, inserted);
   }
 }
 
-const cellAttributes = ["bold", "strike", "color", "link"] as const;
+const cellAttributes = ["bold", "strike", "color", "typeface", "link"] as const;
 const plain: CellContent = { text: "", marks: [] };
 export function writeCellText(text: Y.Text, content: CellContent) {
   const desired = segments(content.text, content.marks);
-  if (text.toString() !== content.text) writeText(text, content.text, (start, end) => {
+  if (text.toString() !== content.text) writeText(text, content.text, (offset, start, end) => {
     let from = 0;
     for (const { text: segment, ...attrs } of desired) {
       const left = Math.max(start, from), right = Math.min(end, from + segment.length);
-      if (left < right) text.insert(left, segment.slice(left - from, right - from), attrs);
+      if (left < right) text.insert(offset + left - start, segment.slice(left - from, right - from), attrs);
       from += segment.length;
       if (from >= end) break;
     }
@@ -264,7 +302,7 @@ function writeTable(map: Y.Map<unknown>, table: TableItem, changed: boolean, hin
       .some(([id, entry], i) => id !== entries[i].id || entry.get(size) !== entries[i][size]);
   const cellChanged = (key: string) => {
     const cell = cells.get(key);
-    return JSON.stringify(cell ? readCellText(cell, true) : plain) !== JSON.stringify(desired.get(key) ?? plain);
+    return JSON.stringify(cell ? readCellText(cell, 20) : plain) !== JSON.stringify(desired.get(key) ?? plain);
   };
   if (!changed && !placeChanged && !styleChanged && !stylesChanged && !mergesChanged && !axisChanged(columnMap, table.columns, "width") &&
       !axisChanged(rowMap, table.rows, "height") && !hint && ![...live].some(cellChanged)) return;

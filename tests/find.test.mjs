@@ -240,3 +240,10 @@ test('F1-U14 canvas fit keys require physical shifted digits, canvas focus and i
   state.drag.current={};make(state)(event({}));state.drag.current=null;
   state.tidy.open=true;make(state)(event({}));assert.deepEqual(calls,[]);
 });
+
+test('X14-W5 Find matches saved list-prefix characters independently of typeface', async () => {
+  const { findResults } = await rules();
+  const listed = { ...object('a', 'sticky', '• Plan\n2. Ship'), marks: [{ start: 0, end: 6, typeface: 'bookish' }] };
+  assert.deepEqual(ids(findResults([listed, object('b', 'sticky', 'Plan\nShip')], '• plan')), ['a']);
+  assert.deepEqual(ids(findResults([listed], '2. ship')), ['a']);
+});

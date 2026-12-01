@@ -839,6 +839,14 @@ It includes `text-links.test.mjs` (X11-W, including X11-W00) for object addresse
 text layout and hit testing, editing, and the context bar. Both run without Supabase.
 The Node and workerd server suites include `server/text-links.test.ts` (S479).
 
+## 0001-W28 typefaces and lists
+
+The focused [W28 commands](../docs/briefs/0001-W28-typefaces-and-lists.md#focused-check-commands)
+run X14-W1–W6. They cover schema 20, selection and editor commands, list layout,
+font assets and export, and schema 19 room adoption. Both server suites register
+`server/typefaces.test.ts` (S486 and S487). The independent runs own the server
+commands, browser scenarios N14-S1–S8, the A–J comparison and Safari.
+
 ## Node test server warnings
 
 S442 in `server/suite.test.ts` verifies that the driver captures the test

@@ -223,7 +223,7 @@ test("X13-W5 old schema adopts without styling and styled cells survive file, te
   const { cellStyles: _styles, ...oldTable } = table;
   const legacy = { ...board, schemaVersion: 18, objects: [{ ...oldTable, cells: [{ ...at(0, 0), text: "old" }] }] };
   const current = upgrade(validate(legacy));
-  assert.equal(current.schemaVersion, 19);
+  assert.equal(current.schemaVersion, 20);
   assert.deepEqual(current.objects[0].cells, [{ ...at(0, 0), text: "old", marks: [] }]);
   assert.deepEqual(current.objects[0].cellStyles, []);
   let next = formatTable(current.objects[0], select(1, 1), { kind: "fill", value: "blue" });

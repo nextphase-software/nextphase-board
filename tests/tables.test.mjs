@@ -31,7 +31,7 @@ async function shared(initial) {
 
 test("T-U01 table rules place bounded dimensions and canonicalize nested keys and cells", async () => {
   const r = await document(), t = await tableRules(), b = await board(), base = b.objects[0];
-  assert.equal(b.schemaVersion, 19);
+  assert.equal(b.schemaVersion, 20);
   assert.deepEqual([base.x, base.y, base.width, base.height], [-500, -250, 384, 128]);
   assert.equal(new Set([...base.rows, ...base.columns].map(a => a.id)).size, 4);
   const large = (await board(3, 4)).objects[0];
@@ -45,7 +45,7 @@ test("T-U01 table rules place bounded dimensions and canonicalize nested keys an
   assert.deepEqual(canonical.cells.map(c => c.text), ["First", "Last"]);
   assert.throws(() => r.validate({ ...b, schemaVersion: 13 }));
   const legacy = { ...b, schemaVersion: 13, objects: [] };
-  assert.equal(r.upgrade(legacy).schemaVersion, 19);
+  assert.equal(r.upgrade(legacy).schemaVersion, 20);
   assert.equal(JSON.parse(r.canonical(legacy)).schemaVersion, 13);
 });
 
@@ -378,7 +378,7 @@ test("T-U10 row growth and each edit, geometry or structure operation are single
   }
 });
 
-test("T-U11 stored schema 13 pageMap upgrades to 19 through a schema-only snapshot with no edit", async () => {
+test("T-U11 stored schema 13 pageMap upgrades to 20 through a schema-only snapshot with no edit", async () => {
   await tableRules();
   const { NodeStorage } = await import("../apps/server/src/node-storage.ts"), { Room } = await import("../packages/board-room/src/room.ts");
   const { meta, setMeta } = await import("../packages/board-room/src/storage.ts");
@@ -405,12 +405,12 @@ test("T-U11 stored schema 13 pageMap upgrades to 19 through a schema-only snapsh
     const tables = () => ["edits", "receipts", "versions", "version_chunks"].map(t => storage.all("SELECT * FROM " + t));
     const before = tables();
     room.initialized = false; await room.load();
-    assert.equal(room.board.schemaVersion, 19);
+    assert.equal(room.board.schemaVersion, 20);
     const delta = Y.decodeUpdate(Y.encodeStateAsUpdate(room.doc, Y.encodeStateVector(stored))).structs;
-    assert.equal(delta.length, 1); assert.equal(delta[0].content.getContent()[0], 19);
+    assert.equal(delta.length, 1); assert.equal(delta[0].content.getContent()[0], 20);
     await room.history.automatic("last_close");
     assert.deepEqual(tables(), before); assert.equal(meta(storage, "revision"), 0);
-    room.initialized = false; await room.load(); assert.equal(room.board.schemaVersion, 19);
+    room.initialized = false; await room.load(); assert.equal(room.board.schemaVersion, 20);
   } finally { room.doc.destroy(); stored.destroy(); storage.close(); }
 });
 
@@ -566,7 +566,7 @@ const tableStep = (b, t) => withTable(b, () => t);
 
 test("T-U16 document 18 checks merge shape, spans and covered text and writes canonical order", async () => {
   const k = await tableRules(), r = await document(), b = await board(4, 4), t = b.objects[0];
-  assert.equal(b.schemaVersion, 19);
+  assert.equal(b.schemaVersion, 20);
   assert.deepEqual(t.merges, []);
   const top = address(t), end = address(t, 2, 2);
   const first = { columns: 2, rows: 2, ...top }, last = { columns: 2, rows: 2, ...end };
@@ -1141,7 +1141,7 @@ function sizedLegacyTableBoard(r, size) {
 
 test("T-U28 schema 17 table room adds only mergeMap, cellStyleMap and the version, preserves preview and captures the first merge", async test => {
   const k = await tableRules(), legacy = legacyBoard(), { room, old, storage, r, prepared, person } = await legacyRoom(test, legacy);
-  assert.equal(room.board.schemaVersion, 19);
+  assert.equal(room.board.schemaVersion, 20);
   assert.deepEqual(room.board, r.upgrade(legacy));
   const delta = Y.decodeUpdate(Y.encodeStateAsUpdate(room.doc, Y.encodeStateVector(old))).structs;
   assert.equal(delta.length, 3);
@@ -1178,7 +1178,7 @@ test("T-U29 room upgrade writes the legacy cap snapshot once and enforces the ca
   const snapshot = Buffer.concat(storage.all("SELECT bytes FROM snapshot_chunks WHERE kind='json' ORDER BY chunk_index").map(row => row.bytes));
   assert.equal(r.payloadBytes(snapshot.toString()), 2097152 + 3 * Buffer.byteLength(',"merges":[],"cellStyles":[]') +
     legacy.objects.reduce((sum, table) => sum + table.cells.length * Buffer.byteLength(',"marks":[]'), 0));
-  assert.equal(JSON.parse(snapshot).schemaVersion, 19);
+  assert.equal(JSON.parse(snapshot).schemaVersion, 20);
   assert.throws(() => r.canonical(room.board), /Board too large/);
   const client = await shared(room.doc);
   try {

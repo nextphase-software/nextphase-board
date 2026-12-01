@@ -3,6 +3,8 @@ import type { PointerEventHandler, ReactNode, RefObject } from "react";
 import { TEXT_INSET, TEXT_LAYOUT, type ResolvedItem as Item } from "../geometry";
 import { objectType, textBox, hasText, isTable, hasEnds, isMindNode, fontSize } from "nextphase-board-rules/objects/registry.ts";
 import { labelEditorBox } from "../connectors";
+import { remap } from "nextphase-board-rules/marks.ts";
+import { fieldTypeface, fontFamily } from "../typeface-fonts";
 import { textUnits } from "nextphase-board-rules/styles.ts";
 import type { View } from "../view";
 
@@ -33,7 +35,7 @@ export function InlineEditor({ tableEditorBox, tableEntry, inlineSurface, trackP
     const layout = draft && item.tableLayout?.styled?.get(cellKey(draft.cell));
     return <section ref={inlineSurface} className="inline table-editor" onPointerEnter={trackPointer} onPointerDown={trackPointer} onPointerMove={trackPointer}
       style={{ ...pos(tableEditorBox), width: tableEditorBox.width * view.z, height: tableEditorBox.height * view.z,
-        fontFamily: "system-ui", fontSize: font * view.z, lineHeight: cellLineHeight(font) * view.z + "px", textAlign: style?.align }}>
+        fontFamily: draft ? fontFamily(draft.text, { typeface: fieldTypeface(draft.text, draft.marks) }) : "system-ui", fontSize: font * view.z, lineHeight: cellLineHeight(font) * view.z + "px", textAlign: style?.align }}>
       {draft && layout && draft.marks.length > 0 && <CellFormatPreview layout={layout} zoom={view.z} width={tableEditorBox.width} />}
       {nativeEditor}
     </section>;
@@ -63,7 +65,8 @@ export function InlineEditor({ tableEditorBox, tableEntry, inlineSurface, trackP
         top: pos(ends || richText ? box : item).top + (ends || richText ? 0 : -34) * view.z,
         width: (ends || richText ? box.width : Math.min(item.width, 200)) * view.z,
         height: (ends || richText ? box.height : 28) * view.z,
-        fontFamily: TEXT_LAYOUT.fontFamily,
+        fontFamily: richText ? fontFamily(text, { typeface: fieldTypeface(text,
+          text === item.text ? item.marks : remap(item.marks, item.text, text)) }) : TEXT_LAYOUT.fontFamily,
         fontSize: (richText ? textUnits(item.textSize) : 18) * view.z,
         textAlign: item.align,
         color: objectType(item.type).textColor(item),

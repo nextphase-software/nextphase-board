@@ -4,8 +4,10 @@ import { clamp, count, type BoardV14 as Board, type ItemV14 as Item } from "next
 import { ALIGNMENTS, COLORS, TEXT_SIZES, colorEntry, type Style } from "nextphase-board-rules/styles.ts";
 import { objectType, hasText, isMindNode, isTable } from "nextphase-board-rules/objects/registry.ts";
 import { children, type MapCommand } from "../mind-map";
-import { FLAGS, FLAG_LABELS, type Flag } from "nextphase-board-rules/marks.ts";
+import { FLAGS, FLAG_LABELS } from "nextphase-board-rules/marks.ts";
 import { Icon } from "../icons";
+import type { SelectionFormats, TextAction } from "../text-lists";
+import { ListButton, TypefaceControl } from "./typeface-control";
 import type { ArrangeCommand } from "../arrange";
 import { ShapeControls, type ShapeControlProps, type ShapePopup } from "./shape-controls";
 import type { ConnectorMenuProps } from "./connector-menu";
@@ -86,8 +88,8 @@ type Props = {
   changeStyle: <K extends keyof Style>(key: K, value: Style[K]) => void;
   selectionSize: Style["textSize"] | "";
   selectionAlign: Style["align"] | "";
-  selectionFormats: Record<Flag, boolean>;
-  toggleFormat: (flag: Flag) => void;
+  selectionFormats: SelectionFormats;
+  toggleFormat: (action: TextAction) => void;
   arrangeControl: RefObject<HTMLSpanElement | null>;
   arrangeButton: RefObject<HTMLButtonElement | null>;
   arrangeOpen: boolean;
@@ -155,6 +157,9 @@ export function ContextBar({ tableSelection, tableFormat, tableDraft, tableResiz
   // Keep the measured element mounted while hiding the table bar during a drag.
   const linkBar = textLinks?.bar;
   const visible = contextFits && !(table && tableResizing) && !linkBar;
+  const typefaceKey = JSON.stringify([board.boardId, inline, text, board.objects.filter(o => selected.has(o.id) && hasText(o))
+    .map(o => [o.id, o.generation, o.page, o.text, o.marks])]);
+  const textReason = selectionReason || (selectionFormats.hasText ? "" : "Add text first");
   return (
     <>
     <section
@@ -236,6 +241,8 @@ export function ContextBar({ tableSelection, tableFormat, tableDraft, tableResiz
         </div>}
       </span>}
       {richText && <>
+      {!readOnly && <TypefaceControl target={typefaceKey} visible={visible} face={selectionFormats.typeface}
+        reason={textReason} choose={typeface => toggleFormat({ typeface })} />}
       <select className="context-size" aria-label="Text size" title={selectionReason || "Text size"}
         value={selectionSize} disabled={!!selectionReason} aria-describedby="selection-reason"
         onChange={(e) => changeStyle("textSize", e.target.value as Style["textSize"])}>
@@ -267,6 +274,10 @@ export function ContextBar({ tableSelection, tableFormat, tableDraft, tableResiz
           onMouseDown={e => e.preventDefault()} onClick={textLinks.link.run}>
           <LinkGlyph name="link" size={20} /><span className="tooltip">{textLinks.link.tooltip}</span>
         </button>}
+        {!readOnly && <ListButton pressed={selectionFormats.list} reason={textReason} run={button => {
+          if (!(document.activeElement instanceof HTMLTextAreaElement)) button.focus();
+          toggleFormat("bullet");
+        }} />}
       </span>
       </>}
       </>}

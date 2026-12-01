@@ -2,12 +2,13 @@
 import { COLORS } from "./styles.ts";
 import type { CellMark } from "./objects/table.ts";
 import { linkAddress } from "./text-link.ts";
+import { validTypeface, type Typeface, type TypefaceState } from "./typefaces.ts";
 export const FLAGS = ["bold", "italic", "strike"] as const;
 export type Flag = typeof FLAGS[number];
 export const FLAG_LABELS: Record<Flag, string> = {
   bold: "Bold", italic: "Italic", strike: "Strikethrough",
 };
-export type Mark = { start: number; end: number; bold?: true; italic?: true; strike?: true; link?: string };
+export type Mark = { start: number; end: number; bold?: true; italic?: true; strike?: true; typeface?: Typeface; link?: string };
 export type { CellMark } from "./objects/table.ts";
 export type TextSelection = { id: string; start: number; end: number };
 
@@ -21,22 +22,25 @@ function flags(bits: number): Pick<Mark, Flag> {
     ...(bits & 4 ? { strike: true as const } : {}),
   };
 }
-type Format = { bits: number; color?: CellMark["color"]; link?: string };
-const equal = (a: Format, b: Format) => a.bits === b.bits && a.link === b.link && a.color === b.color;
+type Format = { bits: number; color?: CellMark["color"]; typeface?: Typeface; link?: string };
+const equal = (a: Format, b: Format) => a.bits === b.bits && a.link === b.link && a.color === b.color && a.typeface === b.typeface;
 const formatOf = (mark: Mark & Pick<CellMark, "color">): Format => ({ bits: mask(mark),
-  color: Object.hasOwn(mark, "color") ? mark.color : undefined, link: Object.hasOwn(mark, "link") ? mark.link : undefined });
-function values({ bits, color, link }: Format): Pick<Mark, Flag | "link"> & Pick<CellMark, "color"> {
-  return { ...flags(bits), ...(color === undefined ? {} : { color }), ...(link === undefined ? {} : { link }) };
+  color: Object.hasOwn(mark, "color") ? mark.color : undefined,
+  typeface: Object.hasOwn(mark, "typeface") ? mark.typeface : undefined, link: Object.hasOwn(mark, "link") ? mark.link : undefined });
+function values({ bits, color, typeface, link }: Format): Pick<Mark, Flag | "typeface" | "link"> & Pick<CellMark, "color"> {
+  return { ...flags(bits), ...(color === undefined ? {} : { color }),
+    ...(typeface === undefined ? {} : { typeface }), ...(link === undefined ? {} : { link }) };
 }
 function coverage(marks: readonly (Mark & Pick<CellMark, "color">)[], length: number): Format[] {
   const points = Array.from({ length }, (): Format => ({ bits: 0 }));
   for (const mark of marks) {
-    const { bits, color, link } = formatOf(mark);
+    const { bits, color, typeface, link } = formatOf(mark);
     for (let i = Math.max(0, mark.start); i < Math.min(length, mark.end); i++) {
       const point = points[i];
       if (!point) continue;
       point.bits |= bits;
       if (color !== undefined) point.color = color;
+      if (typeface !== undefined) point.typeface = typeface;
       if (link !== undefined) point.link = link;
     }
   }
@@ -47,17 +51,17 @@ function spans(points: readonly Format[]): Mark[] {
   for (let start = 0; start < points.length;) {
     let end = start + 1;
     while (end < points.length && equal(points[end], points[start])) end++;
-    if (points[start].bits || points[start].link !== undefined || points[start].color !== undefined)
+    if (points[start].bits || points[start].link !== undefined || points[start].color !== undefined || points[start].typeface !== undefined)
       result.push({ start, end, ...values(points[start]) });
     start = end;
   }
   return result;
 }
-export function cellMarkOf({ start, end, bold, strike, color, link }: CellMark): CellMark {
+export function cellMarkOf({ start, end, bold, strike, color, typeface, link }: CellMark): CellMark {
   return { start, end, ...(bold ? { bold } : {}), ...(strike ? { strike } : {}),
-    ...(color === undefined ? {} : { color }), ...(link === undefined ? {} : { link }) };
+    ...(color === undefined ? {} : { color }), ...(typeface === undefined ? {} : { typeface }), ...(link === undefined ? {} : { link }) };
 }
-export function validCellMarks(value: unknown, length: number): value is CellMark[] {
+export function validCellMarks(value: unknown, length: number, allowTypeface = true): value is CellMark[] {
   if (!Array.isArray(value) || value.length > 1000) return false;
   let previous: CellMark | undefined;
   for (const mark of value) {
@@ -65,8 +69,9 @@ export function validCellMarks(value: unknown, length: number): value is CellMar
         !Object.hasOwn(mark, "start") || !Object.hasOwn(mark, "end") ||
         !Number.isInteger(mark.start) || !Number.isInteger(mark.end) ||
         mark.start < 0 || mark.end <= mark.start || mark.end > length ||
-        Object.keys(mark).some(key => !["start", "end", "bold", "strike", "color", "link"].includes(key)) ||
+        Object.keys(mark).some(key => !["start", "end", "bold", "strike", "color", "typeface", "link"].includes(key)) ||
         Object.keys(mark).length < 3 ||
+        Object.hasOwn(mark, "typeface") && (!allowTypeface || !validTypeface(mark.typeface)) ||
         ["bold", "strike"].some(flag => Object.hasOwn(mark, flag) && mark[flag] !== true) ||
         Object.hasOwn(mark, "color") && !COLORS.some(color => color.name === mark.color)) return false;
     if (Object.hasOwn(mark, "link")) {
@@ -80,7 +85,7 @@ export function validCellMarks(value: unknown, length: number): value is CellMar
   }
   return true;
 }
-export function validMarks(value: unknown, length: number): value is Mark[] {
+export function validMarks(value: unknown, length: number, allowTypeface = true): value is Mark[] {
   if (!Array.isArray(value) || value.length > 1000) return false;
   let previous: Mark | undefined;
   for (const mark of value) {
@@ -88,9 +93,11 @@ export function validMarks(value: unknown, length: number): value is Mark[] {
       !Object.hasOwn(mark, "start") || !Object.hasOwn(mark, "end") ||
       !Number.isInteger(mark.start) || !Number.isInteger(mark.end) ||
       mark.start < 0 || mark.end <= mark.start || mark.end > length ||
-      Object.keys(mark).some((key) => key !== "start" && key !== "end" && key !== "link" && !FLAGS.includes(key as Flag)) ||
+      Object.keys(mark).some((key) => key !== "start" && key !== "end" && key !== "link" && key !== "typeface" && !FLAGS.includes(key as Flag)) ||
       FLAGS.some((flag) => Object.hasOwn(mark, flag) && mark[flag] !== true) ||
-      (Object.hasOwn(mark, "link") ? typeof mark.link !== "string" || !mark.link : !FLAGS.some((flag) => mark[flag] === true)) ||
+      (Object.hasOwn(mark, "typeface") && (!allowTypeface || !validTypeface(mark.typeface))) ||
+      (Object.hasOwn(mark, "link") ? typeof mark.link !== "string" || !mark.link :
+        !Object.hasOwn(mark, "typeface") && !FLAGS.some((flag) => mark[flag] === true)) ||
       (previous && (mark.start < previous.end || mark.start === previous.end && equal(formatOf(mark), formatOf(previous))))) {
       return false;
     }
@@ -142,6 +149,20 @@ export function setCellMark<K extends keyof Omit<CellMark, "start" | "end">>(
   }
   return spans(points);
 }
+export function setTypeface(marks: readonly Mark[], text: string, start: number, end: number, value: Typeface | undefined): Mark[] {
+  const points = coverage(marks, Array.from(text).length);
+  ({ start, end } = graphemeRange(text, start, end));
+  for (let i = Math.max(0, start); i < Math.min(end, points.length); i++) points[i].typeface = value;
+  return spans(points);
+}
+
+export function rangeTypeface(marks: readonly Mark[], text: string, start = 0, end = Array.from(text).length): TypefaceState {
+  if (!marks.some(mark => mark.typeface)) return "simple";
+  ({ start, end } = graphemeRange(text, start, end));
+  const points = coverage(marks, Array.from(text).length).slice(start, end);
+  const value = points[0]?.typeface;
+  return points.every(p => p.typeface === value) ? value ?? "simple" : "mixed";
+}
 export function graphemeRange(text: string, start: number, end: number) {
   if (typeof Intl === "undefined" || typeof Intl.Segmenter !== "function") return { start, end };
   let offset = 0;
@@ -171,12 +192,12 @@ export function remapCellMarks(marks: readonly CellMark[], before: string, after
       old[old.length - 1 - suffix] === next[next.length - 1 - suffix]) suffix++;
   }
   const preceding = points[start - 1], following = points[old.length - suffix];
-  const format = { bits: preceding?.bits ?? 0, color: preceding?.color,
+  const format = { bits: preceding?.bits ?? 0, color: preceding?.color, typeface: preceding?.typeface,
     link: preceding?.link === following?.link ? preceding?.link : undefined };
   return spans([...points.slice(0, start), ...Array<Format>(next.length - start - suffix).fill(format),
     ...points.slice(old.length - suffix)]);
 }
-export function remap(marks: readonly Mark[], before: string, after: string, edit?: { start: number; end: number }): Mark[] {
+export function remap(marks: readonly Mark[], before: string, after: string, edit?: { start: number; end: number }, exactFlags = false): Mark[] {
   if (!marks.length) return [];
   const old = Array.from(before), next = Array.from(after), points = coverage(marks, old.length);
   if (before === after) return spans(points);
@@ -184,11 +205,6 @@ export function remap(marks: readonly Mark[], before: string, after: string, edi
   while (start < old.length && start < next.length && old[start] === next[start]) start++;
   while (end < old.length - start && end < next.length - start &&
     old[old.length - 1 - end] === next[next.length - 1 - end]) end++;
-  const bits = [
-    ...points.slice(0, start).map(p => p.bits),
-    ...Array<number>(next.length - start - end).fill(points[Math.max(0, start - 1)]?.bits ?? 0),
-    ...points.slice(old.length - end).map(p => p.bits),
-  ];
   let prefix = start, suffix = end;
   if (edit && Number.isInteger(edit.start) && Number.isInteger(edit.end) &&
       0 <= edit.start && edit.start <= edit.end && edit.end <= old.length) {
@@ -199,11 +215,22 @@ export function remap(marks: readonly Mark[], before: string, after: string, edi
       suffix = kept;
     }
   }
+  const flagStart = exactFlags ? prefix : start, flagSuffix = exactFlags ? suffix : end;
+  const bits = [
+    ...points.slice(0, flagStart).map(p => p.bits),
+    ...Array<number>(next.length - flagStart - flagSuffix).fill(points[Math.max(0, flagStart - 1)]?.bits ?? 0),
+    ...points.slice(old.length - flagSuffix).map(p => p.bits),
+  ];
   const left = points[prefix - 1]?.link, right = points[old.length - suffix]?.link;
   const links = [
     ...points.slice(0, prefix).map(p => p.link),
     ...Array<string | undefined>(next.length - prefix - suffix).fill(left === right ? left : undefined),
     ...points.slice(old.length - suffix).map(p => p.link),
   ];
-  return spans(bits.map((bits, i) => ({ bits, link: links[i] })));
+  const faces = [
+    ...points.slice(0, prefix).map(p => p.typeface),
+    ...Array<Typeface | undefined>(next.length - prefix - suffix).fill(points[Math.max(0, prefix - 1)]?.typeface),
+    ...points.slice(old.length - suffix).map(p => p.typeface),
+  ];
+  return spans(bits.map((bits, i) => ({ bits, typeface: faces[i], link: links[i] })));
 }

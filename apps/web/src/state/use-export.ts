@@ -11,15 +11,18 @@ import {
   type DrawExport, type DrawnObject, type ExportChoices,
 } from "../board-export";
 import type { TableSelection } from "../table";
+import type { ResolvedItem } from "../geometry";
+import { boardFontNeeds, needFonts } from "../typeface-fonts";
 import type { HostedBoard } from "../team/hosted-board";
 
 let storedChoices: ExportChoices = { ...defaultExportChoices };
 
-type Input<Layouts> = {
+type LayoutMap = ReadonlyMap<string, { height: number; connector?: ResolvedItem["connectorLayout"] }>;
+type Input<Layouts extends LayoutMap> = {
   page: string;
   board: BoardV14;
   objects: readonly DrawnObject[];
-  objectLayouts: Layouts;
+  objectLayouts: Layouts & { rebuild(board: BoardV14): Layouts };
   selected: ReadonlySet<string>;
   tableSelection?: TableSelection;
   bitmaps: ReadonlyMap<string, ImageBitmap>;
@@ -93,9 +96,9 @@ function download(blob: Blob, name: string) {
 }
 
 const access = (hosted?: HostedBoard) => ({ hosted: !!hosted, role: hosted?.snapshot.role });
-const boardIdentity = ({ board, hosted }: Pick<Input<unknown>, "board" | "hosted">) => hosted?.boardId ?? board.boardId;
+const boardIdentity = ({ board, hosted }: Pick<Input<LayoutMap>, "board" | "hosted">) => hosted?.boardId ?? board.boardId;
 
-export function useExport<Layouts>(input: Input<Layouts>) {
+export function useExport<Layouts extends LayoutMap>(input: Input<Layouts>) {
   const latest = useRef(input);
   latest.current = input;
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -154,7 +157,20 @@ export function useExport<Layouts>(input: Input<Layouts>) {
     setRunning(true);
     try {
       close();
-      const content = exportContent(objects, choices, area, frozen.tableSelection);
+      const needs = choices.type === "CSV" ? [] : boardFontNeeds(frozen.board.objects);
+      let layouts: Layouts = frozen.objectLayouts;
+      let drawn = objects;
+      if (needs.length) {
+        await needFonts(needs);
+        if (!stillCurrent()) return;
+        const settled = frozen.objectLayouts.rebuild(frozen.board);
+        layouts = settled;
+        drawn = objects.map(o => {
+          const layout = settled.get(o.id);
+          return layout ? { ...o, ...(layout.connector?.bounds ?? {}), displayHeight: layout.height } : o;
+        });
+      }
+      const content = exportContent(drawn, choices, area, frozen.tableSelection);
       if (content.notice !== undefined) { notice(content.notice); return; }
       if (content.csv !== undefined) {
         save(new Blob([content.csv], { type: "text/csv;charset=utf-8" }));
@@ -184,7 +200,7 @@ export function useExport<Layouts>(input: Input<Layouts>) {
       if (!fit) { notice(pictureProblem(true, false, area)); return; }
 
       const picture = await encodePicture(frozen.draw, {
-        board: frozen.board, only: new Set(objects.map(o => o.id)), objectLayouts: frozen.objectLayouts,
+        board: frozen.board, only: new Set(objects.map(o => o.id)), objectLayouts: layouts,
         bitmaps: pictures, box, fit,
       }, options);
       if (!stillCurrent()) return;

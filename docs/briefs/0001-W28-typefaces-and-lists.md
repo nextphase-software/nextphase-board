@@ -242,3 +242,49 @@ tests/video.test.mjs
 vitest.node.config.ts
 vitest.workerd.config.ts
 ```
+
+### Full unit-suite follow-up
+
+| Item | Revision or result |
+| --- | --- |
+| Milestone branch | `codex/0001-W28-typefaces-and-lists` |
+| Previous record tip | `ffe88741a9bd5a0ea8f82a7fe4d8ad4152489dbe` |
+| Validated source and tests | `a67b21c1d1b5f3d330cd29e0aac194969caf0930` |
+| Toolchain | Node 26.13.0 and npm 11.20.0 |
+| Dependencies | No additions or changes |
+
+The editor field restores the UTF-16 range after its controlled value
+is committed. Each pending restoration belongs to the same object or
+cell and expected text. Export closes the native modal before restoring
+focus and ignores a dismissal from an earlier dialog. The state hooks
+and content field load without a React DOM import. Two added checks
+cover the editor range restoration and export dismissal. Existing tests
+and their harnesses were kept intact.
+
+| Command | Result |
+| --- | --- |
+| `npm test` | Exit 0. 1,611 passed, 0 failed, 0 skipped across 79 files. |
+| `npm run typecheck` | Exit 0 across five workspaces. |
+| Focused `node --test` command above | Exit 0. 379 passed, 0 failed, 0 skipped across 17 files, including 18 X14 checks. |
+| `npm run build` | Exit 0. Application bundle and 56 font files. |
+| `npm run build:fixtures` | Exit 0. Fixture and regression bundles and 56 font files. |
+| `npm run build:server` | Exit 0. Node and Worker bundles with notices verified. |
+| `npm run audit:licenses` | Exit 0. Application, Node and Worker artifact checks passed. |
+| `git diff --check` | Exit 0. No whitespace errors. |
+
+The browser, Safari and server suites and the Supabase CLI were unrun.
+The public-boundary hooks passed. Git reported a nonfatal automatic
+packed-ref maintenance warning, and the branch ref was verified after
+the source commit. The commit containing this follow-up is the final
+branch tip at handoff.
+
+#### Follow-up files
+
+- `apps/web/src/state/use-editing-commands.ts`
+- `apps/web/src/state/use-export.ts`
+- `apps/web/src/state/use-geometry-edits.ts`
+- `apps/web/src/text-links.ts`
+- `apps/web/src/ui/content-field.tsx`
+- `tests/board-export.test.mjs`
+- `tests/typefaces.test.mjs`
+- `docs/briefs/0001-W28-typefaces-and-lists.md`

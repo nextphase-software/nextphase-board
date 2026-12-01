@@ -105,3 +105,140 @@ The independent review runs this scenario on the exact candidate in Chrome, and 
 ## Implementation record
 
 Append the branch, prerequisite revision, validated source revision, commands and results, exclusions and final tip.
+
+### Implementer handoff
+
+| Item | Revision or result |
+| --- | --- |
+| Milestone branch | `codex/0001-W28-typefaces-and-lists` |
+| Behavior baseline | `3292468` |
+| Committed G2 prerequisite | `40398dc5d752884ba5a13f5f3eae785bb554bfd6` |
+| Amendment A1 | `875ba5fa422c808de9cb7edb7c7fd91b376cc712` |
+| Validated source and tests | `18a2ac21829097463836b6ee5e5559e7b48e0cf3` |
+| Toolchain | Node 26.13.0 and npm 11.20.0 |
+| Dependencies added | `@fontsource/caveat@5.3.0`, `@fontsource/jetbrains-mono@5.3.0`, `@fontsource/source-serif-4@5.3.1`, all OFL-1.1 |
+
+Schema 20 carries typeface runs on rich-text objects and table cells. Lists
+use saved text prefixes. Edits preserve mark and link ranges, and the shared
+adapter preserves word identities across prefix changes. Picture export
+waits for the captured text's fonts before measuring that captured board.
+The CSS and font copies are generated in the build output. No font files
+are tracked. The `App.tsx` file matched the prerequisite revision.
+
+| Command | Result |
+| --- | --- |
+| `npm ci --ignore-scripts --no-audit --no-fund` | Exit 0. 121 packages added. |
+| `npm run typecheck` | Exit 0 across five workspace scripts. |
+| Focused `node --test` command above | Exit 0. 377 passed, 0 failed, 0 skipped across 17 files. This includes 16 X14 checks. |
+| `npm run test:server:node -- tests/server/typefaces.test.ts -t 'S486\|S487'` | Deferred. 0 tests run. |
+| `npm run test:server:workerd -- tests/server/typefaces.test.ts -t 'S486\|S487'` | Deferred. 0 tests run. |
+| `npm run build` | Exit 0. Application bundle and 56 font files. |
+| `npm run build:fixtures` | Exit 0. Fixture and regression bundles and 56 font files. |
+| `npm run build:server` | Exit 0. Node and Worker bundles with notices verified. |
+| `npm run audit:licenses` | Exit 0. Accepted lock, inventory, font output and notices verified for the application, Node and Worker artifacts. X14-W5 also audited both web build settings. |
+| `git diff --check` | Exit 0. No whitespace errors. |
+
+Chrome N14-S1–S8, baseline negatives, A–J, the W27 and W4 browser regression
+slices, and Safari remain for the independent review. The Supabase CLI and
+broader suites were unrun. Amendment A1 resolved the three escalations.
+The configured codebase graph executable was absent. Source discovery used
+targeted repository reads. The public-boundary hooks passed. Git could
+not acquire an automatic packed-ref maintenance lock, and the source
+branch ref was verified after the commit.
+
+The commit containing this record is the final branch tip at handoff.
+
+#### Changed files
+
+The following paths changed from the G2 prerequisite through the validated
+source revision. The handoff updates this brief.
+
+```text
+apps/server/src/templates.ts
+apps/web/index.html
+apps/web/package.json
+apps/web/src/board-file.ts
+apps/web/src/geometry.ts
+apps/web/src/icons.tsx
+apps/web/src/scene/inline-editor.tsx
+apps/web/src/scene/note-body.tsx
+apps/web/src/scene/shape-body.tsx
+apps/web/src/scene/table-body.tsx
+apps/web/src/state/use-editing-commands.ts
+apps/web/src/state/use-export.ts
+apps/web/src/state/use-geometry-edits.ts
+apps/web/src/state/use-object-layouts.ts
+apps/web/src/state/use-page-keys.ts
+apps/web/src/state/use-selection.ts
+apps/web/src/storage.ts
+apps/web/src/table-cell-clipboard.ts
+apps/web/src/table-format.ts
+apps/web/src/table.ts
+apps/web/src/team/templates-rules.ts
+apps/web/src/text-lists.ts
+apps/web/src/text-runs.ts
+apps/web/src/typeface-fonts.ts
+apps/web/src/ui/content-field.tsx
+apps/web/src/ui/context-bar.tsx
+apps/web/src/ui/format-preview.tsx
+apps/web/src/ui/objects-panel.tsx
+apps/web/src/ui/table-format-controls.tsx
+apps/web/src/ui/typeface-control.tsx
+apps/web/style.css
+docs/architecture/0001-interaction-v56.md
+docs/briefs/0001-W28-typefaces-and-lists.md
+docs/guides/try-board.md
+package-lock.json
+packages/board-room/src/edits.ts
+packages/board-room/src/history.ts
+packages/board-room/src/room.ts
+packages/board-rules/src/document.ts
+packages/board-rules/src/list-lines.ts
+packages/board-rules/src/marks.ts
+packages/board-rules/src/objects/shape.ts
+packages/board-rules/src/objects/table.ts
+packages/board-rules/src/typefaces.ts
+packages/board-sync/src/codec.ts
+packages/board-sync/src/document-adapter.ts
+packages/board-sync/src/undo.ts
+scripts/build-web.mjs
+scripts/check-notices.mjs
+scripts/serve-web.mjs
+tests/README.md
+tests/activities.test.mjs
+tests/board-catalog.test.mjs
+tests/board-export.test.mjs
+tests/board-file.test.mjs
+tests/connector-styles.test.mjs
+tests/connectors.test.mjs
+tests/document.test.mjs
+tests/find.test.mjs
+tests/images.test.mjs
+tests/link-cards.test.mjs
+tests/mind-map.test.mjs
+tests/modules.test.mjs
+tests/pages.test.mjs
+tests/room-imports.test.mjs
+tests/room-videos.test.mjs
+tests/room.test.mjs
+tests/server/drawing-layout.test.ts
+tests/server/mind-maps.test.ts
+tests/server/pages.test.ts
+tests/server/shared.test.ts
+tests/server/tables.test.ts
+tests/server/text-links.test.ts
+tests/server/typefaces.test.ts
+tests/shapes.test.mjs
+tests/storage.test.mjs
+tests/strokes.test.mjs
+tests/table-format.test.mjs
+tests/tables.test.mjs
+tests/team-import.test.mjs
+tests/team-templates.test.mjs
+tests/text-link-rules.test.mjs
+tests/text-lists.test.mjs
+tests/typefaces.test.mjs
+tests/video.test.mjs
+vitest.node.config.ts
+vitest.workerd.config.ts
+```

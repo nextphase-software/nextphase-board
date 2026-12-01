@@ -56,7 +56,7 @@ Choosing Simple removes the stored face. A choice that changes nothing makes no 
 
 Tab on lines that are not all items keeps today's behaviour. When a list key's own change would pass the text's limit or the board's, the key is consumed and nothing changes. The field's native Undo history restarts at a list edit; after Done, Board's Undo reverts the session (a cell's, its draft's commit). These edits keep the caret on the text it was on and belong to the running text session (in a cell, to the draft), so they share its Undo step. A toggle by button or shortcut is its own step, as TL-I1 says.
 
-**Edits keep formatting.** A list edit is an ordered batch of splices (text and runs together), applied as one commit. Each splice remaps runs by its own range, so formatting and links on other text are unchanged, and the caret is restored from code points to UTF-16 offsets. A native deletion, paste or composition end is remapped as today, then its numbering splices are added to the same commit.
+**Edits keep formatting.** A list edit is an ordered batch of splices (text and runs together), applied as one commit. Each splice remaps runs by its own range, so formatting and links on other text are unchanged, and the caret is restored from code points to UTF-16 offsets. Inserted or replaced prefixes in objects and cells take formatting without the link from the first character after the prefix, following document v26 TL-D1 (Amendment A2). A native deletion, paste or composition end is remapped as today, then its numbering splices are added to the same commit.
 
 ## TL-I3 — Drawing
 
